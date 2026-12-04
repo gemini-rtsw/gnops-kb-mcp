@@ -134,6 +134,18 @@ def _header(text: str) -> tuple[dict, str]:
     return meta, body
 
 
+# The design rule every session sees at connect, before the core is read. Its text
+# lives in the notes (the `reminder:` header line of this file), not in this code,
+# so the notes stay the one copy and a reviewed edit there reaches every session.
+DESIGN_NOTE = "core/design-principles.md"
+
+
+def design_reminder() -> str:
+    """The one-line design reminder from DESIGN_NOTE's header; empty if the note has none."""
+    meta, _ = _header(read(DESIGN_NOTE) or "")
+    return meta.get("reminder", "")
+
+
 def briefings() -> list[dict]:
     out = []
     for p in sorted((REPO / "briefings").glob("*.md")):

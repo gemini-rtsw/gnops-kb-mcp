@@ -46,6 +46,11 @@ async def main(url: str, submit: bool):
             init = await s.initialize()
             print("server:", init.server_info.name)
             print("instructions:\n" + (init.instructions or "")[:600] + "\n")
+            # The design reminder must be in the first 4000 characters: Claude Code
+            # truncates server instructions at about 4k.
+            head = (init.instructions or "")[:4000]
+            assert "Design rule:" in head, "design reminder missing from the first 4000 chars of instructions"
+            print(f"design reminder: ok ({len(init.instructions or '')} chars of instructions)")
             print("tools:  ", [t.name for t in (await s.list_tools()).tools])
             print("prompts:", [p.name for p in (await s.list_prompts()).prompts])
             await call(s, "list_briefings", {})                       # refused: no key
