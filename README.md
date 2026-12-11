@@ -9,6 +9,29 @@ merged branch; sessions can only propose changes, as pull requests that a
 person reviews and merges. See `src/seed/` for the layout and the distill
 instructions a new notes repo starts with.
 
+## Getting started
+
+Runs locally in Docker (Mac or Linux), so it works from anywhere.
+
+1. **Tokens** (GitHub, Settings, Developer settings):
+   - a classic token with `read:packages`, then `docker login ghcr.io -u <github user>` (paste the token as the password);
+   - a fine-grained token: owner `gemini-rtsw`, repository `gnops-kb-notes` only,
+     Contents and Pull requests read/write. The installer asks for it.
+2. **Install** (re-run to upgrade; settings stay in `~/.gnops-kb`):
+   ```
+   curl -fsSL https://raw.githubusercontent.com/gemini-rtsw/gnops-kb-mcp/main/install.sh | bash
+   ```
+3. **Check:** `claude mcp get gnops-kb` shows Connected. Start a new Claude Code
+   session; it reads the core (`get_core`) before its first reply.
+4. **Use:** it is automatic. `/mcp__gnops-kb__brief <system>` loads one briefing;
+   "distill this conversation to the notes" proposes a note as a PR for review.
+   Notes are leads, not live truth: check the source before acting.
+
+Remove: `docker rm -f gnops-kb-mcp; rm -rf ~/.gnops-kb; claude mcp remove gnops-kb -s user`.
+Overrides: the comments at the top of install.sh.
+
+## What it provides
+
 | MCP | What it does |
 |---|---|
 | server instructions | a mandatory order to read the core first, then the list of systems; sent to every session at connect, rebuilt after each refresh. Kept well under the ~4k characters Claude Code shows |
@@ -28,20 +51,6 @@ Plain HTTP: `GET /start?cwd=<dir>` returns the order to read the core and names
 the folder's system (for the optional hook below), `GET /usage` (recent tool
 calls: core parts read, searches, notes opened, refused calls; every call is also appended to
 `$KB_DATA/usage.jsonl`), `GET /health`.
-
-## Install on your own machine (Mac or Linux, Docker)
-
-One line; asks for the notes token, starts the container on localhost:8002 and
-adds it to Claude Code. Re-run it to upgrade (settings are kept in ~/.gnops-kb):
-
-```
-curl -fsSL https://raw.githubusercontent.com/gemini-rtsw/gnops-kb-mcp/main/install.sh | bash
-```
-
-Before running it: Docker running, `docker login ghcr.io` with a classic token
-that has `read:packages`, and a fine-grained notes token (owner gemini-rtsw,
-repository gnops-kb-notes only, Contents and Pull requests read/write).
-Details and overrides: the comments at the top of install.sh.
 
 ## Install on a shared server (RPM)
 
