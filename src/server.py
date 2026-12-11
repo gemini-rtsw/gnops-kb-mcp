@@ -70,9 +70,14 @@ def core_order() -> str:
 
 def build_instructions() -> str:
     systems = ", ".join(b["system"] for b in notes.briefings()) or "none yet"
+    # The design reminder goes right after the core order and before the systems list:
+    # Claude Code cuts instructions at about 4k characters and only the systems list
+    # grows, so the reminder can never be pushed past the cut. test_client.py checks it.
+    design = notes.design_reminder()
     return (
         f"{core_order()}\n\n"
-        "gnops-kb holds the Gemini RTSW team's shared knowledge. Treat it as a well-informed "
+        + (f"{design}\n\n" if design else "")
+        + "gnops-kb holds the Gemini RTSW team's shared knowledge. Treat it as a well-informed "
         "colleague's notes, not as current truth: before you repeat a fact the user will act on "
         "(fault status, current config, live values), check it at the source the note names (Jira, "
         "logs, PVs, the repo, the build); if the source disagrees, say so and propose a note update. "
@@ -342,6 +347,9 @@ def distill_all() -> str:
 @mcp.custom_route("/start", methods=["GET"])
 async def start(request: Request) -> Response:
     text = core_order()
+    design = notes.design_reminder()
+    if design:
+        text += f"\n\n{design}"
     system = notes.match_folder(request.query_params.get("cwd", ""))
     if system:
         text += f"\n\nThis folder belongs to {system}; its briefing is in the core."
