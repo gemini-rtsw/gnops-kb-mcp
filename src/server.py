@@ -241,7 +241,7 @@ def get_briefing(ctx: Context, system: str, core_key: str = KEY) -> str:
     The core includes every briefing, in full or as a summary; use this for the full text.
     """
     _gate(ctx, core_key, "get_briefing", system=system)
-    return _briefing(system)
+    return _briefing(system) + notes.stamp(f"briefings/{system}.md")
 
 
 @mcp.tool()
@@ -273,13 +273,15 @@ def get_note(ctx: Context, path: str, core_key: str = KEY) -> str:
     text = notes.read(path)
     if text is None:
         raise ToolError(f"no such note: {path}")
-    return text
+    return text + notes.stamp(path)
 
 
 class Change(BaseModel):
     path: str = Field(description='"core/<name>.md" (general, cross-system), "briefings/<system>.md" '
                                   'or "notes/<system>/<name>.md", lowercase')
     content: str = Field(description="the complete new file content (not a diff)")
+    base: str = Field("", description="for a file that already exists: the version get_note / "
+                                      "get_briefing showed when you read it; empty for a new file")
 
 
 @mcp.tool()
@@ -302,7 +304,9 @@ async def submit_notes(ctx: Context, title: str, summary: str, author: str, chan
     see in the index, so write it for someone deciding whether to open the file.
 
     Each change is the complete new content of one file. Read the current file
-    first (get_briefing / get_note) and merge into it rather than replacing it.
+    first (get_briefing / get_note) and merge into it rather than replacing it, and pass
+    the version that read showed as base. A file that changed since you read it is
+    refused: read it again, merge, resubmit.
     author is the name of the person whose session this came from.
     Save technical knowledge, never the conversation or anything personal: people by name
     and work role only; no chat quotes, contact details, health, leave, HR or opinions about
@@ -317,6 +321,8 @@ async def submit_notes(ctx: Context, title: str, summary: str, author: str, chan
     _gate(ctx, core_key, "submit_notes", title=title, proposal=proposal)
     items = [c.model_dump() for c in changes]
     errs = notes.check(items)
+    if not errs:
+        errs = await asyncio.to_thread(notes.stale, items)
     if errs:
         raise ToolError("not submitted:\n" + "\n".join(errs[:30]))
     try:
