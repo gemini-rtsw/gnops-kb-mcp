@@ -121,6 +121,56 @@ def read(path: str) -> str | None:
     return p.read_text(errors="replace")
 
 
+VERSION_LEN = 12
+STAMP = "[gnops-kb: version "
+
+
+def version(path: str) -> str:
+    """Short git blob id of a file as the server serves it (the checkout = BRANCH after refresh)."""
+    return _git("hash-object", str(REPO / path))[:VERSION_LEN]
+
+
+def stamp(path: str) -> str:
+    """The line get_note/get_briefing add after a file, telling the session which version it read."""
+    return (f"\n\n{STAMP}{version(path)} of {path}. To change this file, pass this version as "
+            f"base in submit_notes. Never copy this line into the file.]")
+
+
+def _current(ref: str, path: str) -> str | None:
+    """Short blob id of path at ref, or None if the file does not exist there."""
+    try:
+        return _git("rev-parse", "--verify", "-q", f"{ref}:{path}")[:VERSION_LEN]
+    except RuntimeError:
+        return None
+
+
+def stale(changes: list[dict]) -> list[str]:
+    """Files that changed on BRANCH since the session read them (or that it never read).
+
+    submit_notes replaces whole files, so a draft made from an older copy would silently
+    drop everything merged since. Refuse it and make the session re-read and merge.
+    """
+    with _lock:
+        if REMOTE:  # check against the true latest, and let a re-read see it right away
+            _git("fetch", "-q", "origin", BRANCH)
+            _git("reset", "-q", "--hard", f"origin/{BRANCH}")
+        ref = f"origin/{BRANCH}" if REMOTE else BRANCH
+        errs = []
+        for c in changes:
+            path, base = c.get("path", ""), (c.get("base") or "").strip()
+            cur = _current(ref, path)
+            if cur is None:
+                continue  # a new file: nothing to overwrite
+            if not base:
+                errs.append(f"{path}: already exists; read it first (get_note / get_briefing), merge your "
+                            f"changes into it and pass the version it shows as base")
+            elif len(base) < 7 or not cur.startswith(base[:VERSION_LEN]):
+                errs.append(f"{path}: changed since you read it (you read {base[:VERSION_LEN]}, latest is "
+                            f"{cur}); read it again, merge your changes into the latest text and resubmit "
+                            f"with the new base")
+        return errs
+
+
 def _header(text: str) -> tuple[dict, str]:
     """Split a '---' header of 'key: value' lines from the body."""
     if not text.startswith("---\n"):
@@ -317,6 +367,8 @@ def check(changes: list[dict]) -> list[str]:
         path, content = c.get("path", ""), c.get("content", "")
         if not PATH_OK.match(path):
             errs.append(f"{path}: must be core/<name>.md, briefings/<system>.md or notes/<system>/<name>.md (lowercase)")
+        if STAMP in content:
+            errs.append(f"{path}: remove the \"{STAMP}...\" line; pass the version as base instead")
         meta, _ = _header(content)
         if PATH_OK.match(path) and not (meta.get("title") and meta.get("description")):
             errs.append(f"{path}: start with a header block: ---, title: <name>, description: <one line "
