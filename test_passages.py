@@ -54,6 +54,30 @@ if P.vec:
     embed.DIM = 2                              # two subjects, two dimensions
     sim = embed.Vectors(toks).query(["crate"])
     assert sim[2] > max(sim[3:]), "crate is nearer to reset, console than to mirror, cover"
+
+
+# re-ranker: its order wins, and when it is missing or fails the first order stands
+class Fake:
+    def scores(self, q, texts):
+        return [float("nine" in t) for t in texts]
+
+
+class Broken:
+    def scores(self, q, texts):
+        raise RuntimeError("no")
+
+
+real, P.reranker = P.reranker, None
+first = [p["path"] for p in P.find("press ctrl-x on the alpha console")["inside"]]
+P.reranker = Fake()
+assert ids(P.find("press ctrl-x on the alpha console"), "inside")[0] == "notes/beta/reboot.md", "the re-ranker's order"
+assert "notes/beta/reboot.md" in ids(P.find("press ctrl-x on the console", ["alpha"]), "outside"), "it cannot cross the tags"
+P.reranker = Broken()
+assert ids(P.find("press ctrl-x on the alpha console"), "inside") == first, "a failure keeps the first order"
+if real:
+    got = real.scores("how do I restart the crate", ["Press ctrl-x to reboot the crate.", "The mirror cover motor has a new belt."])
+    assert got[0] > got[1], got
+P.reranker = None
 P.vec = None
 assert ids(P.find("reboot the detector crate", ["alpha"]), "inside"), "words and tags alone"
-print("all passed; vectors were", "on" if sim else "off")
+print("all passed; vectors", "on" if sim else "off", "| re-ranker", "on" if real else "off")

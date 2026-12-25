@@ -115,18 +115,29 @@ def build_instructions() -> str:
 _index: lookup.Index | None = None
 _passages: passages.Passages | None = None
 _indexed = ""      # the notes commit they were built from
+_ready = threading.Event()      # set once the first index is there; start_task and find wait for it
 
 
 def reload() -> None:
-    global _index, _passages, _indexed
     if SMALL and not notes.small():
         print("CORE.md is gone from the notes: still serving the last good core", flush=True)
         return
     rebuild()
-    if SMALL and (now := notes.head()) != _indexed:     # a few seconds of work: only when a note changed
+    mcp._lowlevel_server.instructions = build_instructions()
+
+
+def reindex() -> None:
+    """Rebuild the search when a note changed. Takes seconds, so never in the way of an answer."""
+    global _index, _passages, _indexed
+    if SMALL and (now := notes.head()) != _indexed:
         index = lookup.Index()
         _passages, _index, _indexed = passages.Passages(index.docs), index, now
-    mcp._lowlevel_server.instructions = build_instructions()
+        _ready.set()
+
+
+def _wait_ready() -> None:
+    if not _ready.wait(60):
+        raise ToolError("The search index is not ready. Try again in a minute, or use get_briefing, list_notes and get_note.")
 
 
 # The gate. Claude Code speaks the stateless MCP protocol (2026-07-28): no
@@ -288,6 +299,7 @@ def start_task(ctx: Context, task: str, core_key: str = KEY,
     """
     if not _valid(core_key):
         _gate(ctx, core_key, "start_task", task=task)     # logs the refusal and raises
+    _wait_ready()
     text, rec = tasks.start_task(_index, _passages, task, kind.strip().lower(), system)
     _log(ctx, "start_task", task=task, **rec)
     return text
@@ -304,6 +316,7 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
     then the closest in meaning for the tagged systems, then the closest from other systems, marked as such.
     """
     _gate(ctx, core_key, "find", query=situation, system=system, job=job)
+    _wait_ready()
     ids = {x.strip() for x in have.split(",") if x.strip()}
     systems = [x.strip().lower() for x in system.split(",") if x.strip()]
     unknown = [x for x in systems if x not in _passages.names]
@@ -460,6 +473,10 @@ async def health(request: Request) -> Response:
 
 
 def refresher() -> None:
+    try:
+        reindex()      # the first build, beside the server: clients give up on one that is slow to answer
+    except Exception as e:
+        print(f"index failed: {e}", flush=True)
     while True:
         time.sleep(REFRESH_SECONDS)
         try:
@@ -468,6 +485,7 @@ def refresher() -> None:
             print(f"refresh failed: {e}", flush=True)
         try:
             reload()
+            reindex()
         except Exception as e:  # one bad note must not stop later refreshes
             print(f"reload failed: {e}", flush=True)
 

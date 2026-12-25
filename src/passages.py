@@ -12,9 +12,8 @@ from the words. A person overrides the guess in the text, for a file or for one 
 find() keeps the three kinds of match apart:
   exact    a ticket, IP, PV or file:line in the question is looked up, never compared by likeness
   tags     system filters; other systems' pieces come back in a separate list, named as such
-  meaning  rare words (BM25) and vectors (embed.py), merged by rank; the job tag moves a piece up
-
-A re-ranker would go in find(), on the order it has just before it fills the budget.
+  meaning  rare words (BM25) and vectors (embed.py), merged by rank; the job tag moves a piece up;
+           then a small model reads the best NEAR + FAR pieces again and puts them in order (rerank.py)
 """
 
 import hashlib
@@ -25,8 +24,10 @@ from collections import Counter
 import embed
 import lookup
 import notes
+import rerank
 
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
+NEAR, FAR = 30, 10           # pieces the re-ranker reads: of the systems asked for, and of others
 JOBS = {
     "reboot": r"\breboot|\breset\b|ctrl-?x|sysreset|power.?cycl|boot bar|relay",
     "restart": r"\brestart|systemctl|\binit\b",
@@ -118,6 +119,7 @@ class Passages:
         self.avg = sum(self.len) / max(len(toks), 1)
         self.df = Counter(w for t in self.tf for w in t)
         self.vec = embed.build(toks)
+        self.reranker = rerank.load()
 
     def _bm25(self, tokens: list[str]) -> list[float]:
         n, out = len(self.items), [0.0] * len(self.items)
@@ -131,6 +133,20 @@ class Passages:
                 if f:
                     out[i] += idf * f * 2.2 / (f + 1.2 * (0.5 + 0.5 * self.len[i] / self.avg))
         return out
+
+    def _rerank(self, situation: str, want: set, have: set, rank: Counter) -> None:
+        """Move the best pieces to the front, in the re-ranker's order."""
+        best = [i for i, _ in rank.most_common() if self.items[i]["id"] not in have]
+        near = [i for i in best if not want or want & self.items[i]["systems"]][:NEAR]
+        far = [i for i in best if not want & self.items[i]["systems"]][:FAR] if want else []
+        read = near + far
+        try:
+            score = self.reranker.scores(situation, [f"{self.items[i]['where']}\n{self.items[i]['text']}" for i in read])
+        except Exception as e:      # noqa: BLE001  the search must answer whatever happens here
+            print(f"re-ranker failed, first order kept: {type(e).__name__}: {e}", flush=True)
+            return
+        for r, (_, i) in enumerate(sorted(zip(score, read), key=lambda x: -x[0])):
+            rank[i] = 1 + len(read) - r      # above every first score, which stays below 1
 
     def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
              budget: int = 9000, per_file: int = 4) -> dict:
@@ -146,6 +162,8 @@ class Passages:
                 rank[i] *= 1.25
         asked = {x.lower() for x in EXACT.findall(situation)}
         want = {s.lower() for s in systems if s}
+        if self.reranker:
+            self._rerank(situation, want, have, rank)
         out = {"exact": [], "inside": [], "outside": []}
         left = {"exact": budget // 4, "inside": budget // 2, "outside": budget // 4}
         files, texts = Counter(), set()

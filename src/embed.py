@@ -12,6 +12,10 @@ import math
 import os
 from collections import Counter
 
+# Leave the host its cores: with all of them, two servers starting together stall each other.
+# Read when numpy loads, so it is set here, before anything loads it.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+
 DIM = 150
 SAMPLE = 4000      # learn the dimensions from at most this many passages; the rest are projected
 CHUNK = 2000       # rows held in memory at once
@@ -53,7 +57,6 @@ class Vectors:
 
 
 def build(token_lists: list[list[str]]) -> Vectors | None:
-    os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")      # read when numpy loads; leave the host its cores
     try:
         return Vectors(token_lists) if len(token_lists) > 1 else None
     except ImportError:

@@ -52,15 +52,20 @@ line per system, and asks for the rest:
 | MCP | What it does |
 |---|---|
 | `start_task(task)` | first call for a task: names the system it matched and the runners-up, gives that system's warnings in full, a procedure card if there is one (`kind: procedure` in the note's header), what to read before the first step, and the passages closest to the task. Says "No match" when the KB has nothing |
-| `find(situation, system, job, have)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning for the systems named (rare words and vectors, merged), then the closest from other systems, marked as such. `have` lists passage ids the session already holds |
+| `find(situation, system, job, have)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning for the systems named (rare words and vectors, merged, then re-ranked), then the closest from other systems, marked as such. `have` lists passage ids the session already holds |
 
 - **Turn on:** set `CORE_MODE=small` and restart. **Turn off:** `full`, restart.
   On a shared server the setting is in `/etc/sysconfig/gnops-kb-mcp`; with the
   installer, `CORE_MODE=small` in front of `bash` (kept across re-runs).
 - Without a `CORE.md` in the notes the server says so in its log and stays on full.
 - `CORE.md`'s header says what to read first for which job (`routing()` in `src/start_task.py`).
+- **Re-ranker** (`src/rerank.py`): a 23 MB open model (MiniLM, Apache-2.0) that is
+  part of the image. It reads the best 40 passages of each search again and puts
+  them in order, on the server's CPU, in about a second. Outside the image, put
+  the two files the Dockerfile names in `RERANK_DIR`; without them the search
+  keeps its first order.
 - **Vectors** (`src/embed.py`) are learned from the notes on the server when a note
-  changes. No model is downloaded and nothing is sent out. An open embedding
+  changes. Nothing is sent out. An open embedding
   model can replace them there without touching the rest.
 - **Tags** are guessed: the system from the folder and the names in the text, the
   job from its words. A person overrides them in a note's header,
