@@ -45,6 +45,9 @@ chmod 700 "$DIR"
 chmod 777 "$DIR/data"     # the container runs as nobody and keeps the notes checkout here
 token=""
 [ -f "$ENV_FILE" ] && token="$(sed -n 's/^GITHUB_TOKEN=//p' "$ENV_FILE")"
+mode="${CORE_MODE:-}"        # full (default) or small, see README; kept across re-runs
+[ -z "$mode" ] && [ -f "$ENV_FILE" ] && mode="$(sed -n 's/^CORE_MODE=//p' "$ENV_FILE")"
+mode="${mode:-full}"
 [ -n "${GITHUB_TOKEN:-}" ] && token="$GITHUB_TOKEN"
 if [ -z "$token" ]; then
     [ -r /dev/tty ] || die "No terminal to ask for the token; set GITHUB_TOKEN and re-run."
@@ -78,6 +81,7 @@ NOTES_REMOTE=https://github.com/gemini-rtsw/gnops-kb-notes.git
 NOTES_BRANCH=main
 GITHUB_TOKEN=$token
 REFRESH_SECONDS=300
+CORE_MODE=$mode
 EOF
 )
 say "Settings in $ENV_FILE"

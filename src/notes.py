@@ -50,6 +50,10 @@ MAX_BYTES = 64 * 1024
 PART_CHARS = int(os.environ.get("CORE_PART_CHARS", "25000"))
 # Above this the core carries briefing summaries instead of full briefings (~50k tokens).
 MAX_CORE = int(os.environ.get("CORE_MAX_CHARS", "200000"))
+# full (default): the core as it always was. small: the core is the notes repo's CORE.md plus one
+# line per system, and start_task and find bring the rest. Needs a restart; without a CORE.md the
+# server stays on full. Going back is this one setting.
+CORE_MODE = os.environ.get("CORE_MODE", "full").strip().lower()
 PATH_OK = re.compile(r"^(core/[a-z0-9][a-z0-9_-]*\.md|briefings/[a-z0-9][a-z0-9_-]*\.md|notes/[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_.-]*\.md)$")
 
 # Rejected outright in proposals; the review is the second check.
@@ -112,6 +116,11 @@ def refresh() -> None:
     with _lock:
         _git("fetch", "-q", "origin", BRANCH)
         _git("reset", "-q", "--hard", f"origin/{BRANCH}")
+
+
+def head() -> str:
+    """The commit being served."""
+    return _git("rev-parse", "HEAD").strip()
 
 
 def read(path: str) -> str | None:
@@ -277,11 +286,30 @@ def _summary(body: str) -> str:
     return "".join(secs[:n]).strip() + (f"\n\nMore sections (get_briefing): {', '.join(heads)}" if heads else "")
 
 
+def small_core() -> list[str]:
+    """CORE.md, without its header, and a one-line map of the systems."""
+    _, core = _header(read("CORE.md") or "")
+    rows = []
+    for b in briefings():
+        about = b["description"]
+        if len(about) > 110:
+            about = about[:110].rsplit(" ", 1)[0].rstrip(" ,;-(") + " ..."
+        rows.append(f"- {b['system']}: {about}")
+    return [core.strip(), "# Systems with a briefing (start_task or get_briefing)\n\n" + "\n".join(rows)]
+
+
+def small() -> bool:
+    """Whether to serve the small core: asked for, and the notes have one."""
+    return CORE_MODE == "small" and bool(read("CORE.md"))
+
+
 def core_sections() -> list[str]:
     """The core, in reading order: lookup rules, working agreement, general knowledge, briefings, index.
 
     Briefings go in full while the whole core fits CORE_MAX_CHARS, else as summaries.
     """
+    if small():
+        return small_core()
     secs = [LOOKUP.strip()]
     team = read("TEAM.md")
     if team:

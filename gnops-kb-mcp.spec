@@ -7,7 +7,7 @@
 %global appimage ghcr.io/gemini-rtsw/gnops-kb-mcp
 
 Name:      gnops-kb-mcp
-Version:   0.1.0
+Version:   0.2.0
 Release:   1.git%{git_hash}%{?dist}
 Summary:   MCP server serving the team's shared notes (briefings) to Claude sessions
 License:   Proprietary
@@ -51,6 +51,10 @@ install -dm 0750 %{buildroot}%{_sharedstatedir}/%{name}
 %dir %attr(0750,nobody,nobody) %{_sharedstatedir}/%{name}
 
 %changelog
+* Thu Dec 24 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-1
+- CORE_MODE=small: a short core, start_task and find (words, vectors and
+  tags) instead of the whole core up front. Off by default; the full core is unchanged.
+
 * Thu Oct 29 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.1.0-1
 - Initial package: briefings, notes search, distill prompts and
   pull-request proposals over MCP; /start for a SessionStart hook.

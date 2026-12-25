@@ -43,6 +43,30 @@ Overrides: the comments at the top of install.sh.
 | prompt `distill` | `/mcp__gnops-kb__distill` distills the current session and submits it |
 | prompt `distill_all` | `/mcp__gnops-kb__distill_all` distills your past local sessions |
 
+### The small core (`CORE_MODE=small`, off by default)
+
+By default every session reads the whole core first, about 45k tokens. With
+`CORE_MODE=small` it reads a short one, `CORE.md` in the notes repo plus one
+line per system, and asks for the rest:
+
+| MCP | What it does |
+|---|---|
+| `start_task(task)` | first call for a task: names the system it matched and the runners-up, gives that system's warnings in full, a procedure card if there is one (`kind: procedure` in the note's header), what to read before the first step, and the passages closest to the task. Says "No match" when the KB has nothing |
+| `find(situation, system, job, have)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning for the systems named (rare words and vectors, merged), then the closest from other systems, marked as such. `have` lists passage ids the session already holds |
+
+- **Turn on:** set `CORE_MODE=small` and restart. **Turn off:** `full`, restart.
+  On a shared server the setting is in `/etc/sysconfig/gnops-kb-mcp`; with the
+  installer, `CORE_MODE=small` in front of `bash` (kept across re-runs).
+- Without a `CORE.md` in the notes the server says so in its log and stays on full.
+- `CORE.md`'s header says what to read first for which job (`routing()` in `src/start_task.py`).
+- **Vectors** (`src/embed.py`) are learned from the notes on the server when a note
+  changes. No model is downloaded and nothing is sent out. An open embedding
+  model can replace them there without touching the rest.
+- **Tags** are guessed: the system from the folder and the names in the text, the
+  job from its words. A person overrides them in a note's header,
+  `tags: job=reboot; system=ted,ag`, or for one section with
+  `<!-- tags: job=reboot; system=ted,ag -->` under its heading.
+
 The notes checkout follows the remote every `REFRESH_SECONDS`; the core and the
 instructions are rebuilt then, so a merged note reaches new sessions within one
 refresh.
@@ -88,6 +112,8 @@ or compacts: add to `~/.claude/settings.json`
 docker build -t gnops-kb-mcp:dev .
 mkdir -p /tmp/kb && chmod 777 /tmp/kb
 docker run --rm --network host -v /tmp/kb:/data gnops-kb-mcp:dev   # local-only notes repo
+python test_passages.py                                   # tags, exact lookup, routing, fallback
+KB_DATA=<dir with notes/> python check_start_task.py      # no warning is ever dropped
 python test_client.py http://localhost:8002/mcp            # --submit: also a real test proposal (test servers only)
 ./gemini-rtsw-ci/build_rpm.sh --profile lightweight --el 9
 ```

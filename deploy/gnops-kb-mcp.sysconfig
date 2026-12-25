@@ -16,5 +16,8 @@ NOTES_BRANCH=main
 # Fine-grained token for NOTES_REMOTE only: Contents read/write, Pull requests
 # read/write. Used to fetch, push proposal branches and open pull requests.
 GITHUB_TOKEN=
+# full: every session reads the whole core first (about 45k tokens). small: a short core
+# (CORE.md in the notes repo), then start_task and find bring what the task needs.
+CORE_MODE=full
 # How often to pick up merged changes, in seconds.
 REFRESH_SECONDS=300

@@ -43,11 +43,16 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 
+import lookup
 import notes
+import passages
+import start_task as tasks
 
 REFRESH_SECONDS = int(os.environ.get("REFRESH_SECONDS", "300"))
 # How long a core key stays valid after the core changes (a merged note changes it).
 KEY_HOURS = float(os.environ.get("CORE_KEY_HOURS", "24"))
+# The small core, start_task and find go together. Decided once at start, when the notes are there.
+SMALL = False
 
 mcp = MCPServer("gnops-kb")
 
@@ -55,6 +60,19 @@ mcp = MCPServer("gnops-kb")
 def core_order() -> str:
     parts = _core()[1]["parts"]
     size = sum(len(p) for p in parts) // 4000 + 1
+    if SMALL:
+        rest = "" if len(parts) == 1 else f", then part=2 through part={len(parts)}"
+        return (
+            f"MANDATORY, before your first reply and before any other tool call: call gnops-kb "
+            f"get_core(part=1){rest} (about {size}k tokens) and read it to its last line, which holds "
+            "the core key every other gnops-kb tool requires (core_key). Then call start_task with the "
+            "user's task in their words: it returns the system's warnings and what the team knows that "
+            "fits. During the job call find with the situation each time something new is reported and "
+            "before you say it is done. Do this in every session, even when the task looks small. The core is the team's "
+            "working agreement: what you may and may not do on production, and how the user works with "
+            "you. When the subject changes, call start_task again. After your context is compacted or "
+            "cleared, read the core and call start_task again."
+        )
     return (
         f"MANDATORY, before your first reply and before any other tool call: call gnops-kb "
         f"get_core(part=1), then part=2 and so on through part={len(parts)} ({len(parts)} parts, "
@@ -82,8 +100,8 @@ def build_instructions() -> str:
         "(fault status, current config, live values), check it at the source the note names (Jira, "
         "logs, PVs, the repo, the build); if the source disagrees, say so and propose a note update. "
         "Keep apart what you checked from what you only read.\n"
-        f"Systems with a briefing (all included in the core): {systems}.\n"
-        "Look things up, never guess: the core starts with how to find things (search_notes, get_note, "
+        f"Systems with a briefing ({'start_task finds the right one' if SMALL else 'all included in the core'}): {systems}.\n"
+        f"Look things up, never guess: the core starts with how to find things ({'find' if SMALL else 'search_notes'}, get_note, "
         "list_notes, then the primary source). If something is not in the KB and you cannot check it, "
         "say so.\n"
         "When the user asks to distill, save or share what this session learned, call "
@@ -94,8 +112,20 @@ def build_instructions() -> str:
     ).strip()
 
 
+_index: lookup.Index | None = None
+_passages: passages.Passages | None = None
+_indexed = ""      # the notes commit they were built from
+
+
 def reload() -> None:
+    global _index, _passages, _indexed
+    if SMALL and not notes.small():
+        print("CORE.md is gone from the notes: still serving the last good core", flush=True)
+        return
     rebuild()
+    if SMALL and (now := notes.head()) != _indexed:     # a few seconds of work: only when a note changed
+        index = lookup.Index()
+        _passages, _index, _indexed = passages.Passages(index.docs), index, now
     mcp._lowlevel_server.instructions = build_instructions()
 
 
@@ -244,7 +274,48 @@ def get_briefing(ctx: Context, system: str, core_key: str = KEY) -> str:
     return _briefing(system) + notes.stamp(f"briefings/{system}.md")
 
 
-@mcp.tool()
+def start_task(ctx: Context, task: str, core_key: str = KEY,
+               kind: str = Field("", description="tr (planned change or day work), recovery, fault or code; "
+                                                 "empty: worked out from the text"),
+               system: str = Field("", description="a system from the core's list, when you know it or the "
+                                                   "match was wrong")) -> str:
+    """Start here for every task: what the team knows about this ticket, symptom or planned job.
+
+    Pass the user's words plus any ticket key, host, PV, IOC or error text. Returns the
+    system's warnings in full, a procedure card if there is one, what to read before the first
+    step, and the passages closest to the situation. Says why it matched, the runners-up, and
+    "No match" when the KB has nothing. Call it again when the subject changes.
+    """
+    if not _valid(core_key):
+        _gate(ctx, core_key, "start_task", task=task)     # logs the refusal and raises
+    text, rec = tasks.start_task(_index, _passages, task, kind.strip().lower(), system)
+    _log(ctx, "start_task", task=task, **rec)
+    return text
+
+
+def find(ctx: Context, situation: str, core_key: str = KEY,
+         system: str = Field("", description="tag filter: one or more systems, comma separated, e.g. ted or ted,ag"),
+         job: str = Field("", description="tag to favour: " + ", ".join(passages.JOBS)),
+         have: str = Field("", description="ids of passages you already have, comma separated")) -> str:
+    """What the team knows that fits the situation now. Use it all through a job, not only at the start.
+
+    situation: a few sentences on what is happening: what was reported, done, seen, and what comes next
+    (error text, PVs, addresses and ticket keys as written). Returns whole passages: exact matches first,
+    then the closest in meaning for the tagged systems, then the closest from other systems, marked as such.
+    """
+    _gate(ctx, core_key, "find", query=situation, system=system, job=job)
+    ids = {x.strip() for x in have.split(",") if x.strip()}
+    systems = [x.strip().lower() for x in system.split(",") if x.strip()]
+    unknown = [x for x in systems if x not in _passages.names]
+    systems = [x for x in systems if x in _passages.names]
+    got = _passages.find(situation, systems, job.strip().lower(), ids)
+    missing = _index.search(situation, 1)
+    head = f"No briefing for {', '.join(unknown)}; that filter was ignored.\n\n" if unknown else ""
+    if missing["unknown_words"]:
+        head += f"In no note: {', '.join(missing['unknown_words'][:10])}.\n\n"
+    return head + passages.show(got, systems)
+
+
 def search_notes(ctx: Context, query: str, core_key: str = KEY, limit: int = 10) -> list[dict]:
     """Search all notes for words: ranked by how many words a file contains, title and description first.
 
@@ -253,6 +324,16 @@ def search_notes(ctx: Context, query: str, core_key: str = KEY, limit: int = 10)
     """
     _gate(ctx, core_key, "search_notes", query=query)
     return notes.search(query, max(1, min(limit, 50)))
+
+
+def set_mode() -> None:
+    """Pick full or small, and register the search tools that go with it."""
+    global SMALL
+    SMALL = notes.small()
+    if notes.CORE_MODE == "small" and not SMALL:
+        print("CORE_MODE=small, but the notes have no CORE.md: serving the full core", flush=True)
+    for tool in (start_task, find) if SMALL else (search_notes,):
+        mcp.tool()(tool)
 
 
 @mcp.tool()
@@ -358,7 +439,7 @@ async def start(request: Request) -> Response:
         text += f"\n\n{design}"
     system = notes.match_folder(request.query_params.get("cwd", ""))
     if system:
-        text += f"\n\nThis folder belongs to {system}; its briefing is in the core."
+        text += f"\n\nThis folder belongs to {system}" + ("." if SMALL else "; its briefing is in the core.")
     return PlainTextResponse(text)
 
 
@@ -385,7 +466,10 @@ def refresher() -> None:
             notes.refresh()
         except Exception as e:  # keep serving the last good checkout
             print(f"refresh failed: {e}", flush=True)
-        reload()
+        try:
+            reload()
+        except Exception as e:  # one bad note must not stop later refreshes
+            print(f"reload failed: {e}", flush=True)
 
 
 if __name__ == "__main__":
@@ -397,6 +481,7 @@ if __name__ == "__main__":
 
     notes.init()
     notes.refresh()
+    set_mode()
     reload()
     threading.Thread(target=refresher, daemon=True).start()
 
