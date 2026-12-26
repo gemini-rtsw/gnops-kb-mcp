@@ -337,6 +337,7 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
     head = f"No briefing for {', '.join(unknown)}; that filter was ignored.\n\n" if unknown else ""
     if missing["unknown_words"]:
         head += f"In no note: {', '.join(missing['unknown_words'][:10])}.\n\n"
+    passages.fit(got, lambda: len(head) + len(passages.show(got, systems)))
     return head + passages.show(got, systems)
 
 

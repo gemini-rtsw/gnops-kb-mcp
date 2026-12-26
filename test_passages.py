@@ -74,6 +74,13 @@ assert ids(P.find("what was FLT-123"), "exact")[0] == "faults/FLT-123", "a ticke
 shown = passages.show(f, ["alpha"])
 assert "(faults, 2020-01-02, alpha)" in shown and "not reviewed" in shown, shown
 
+f = {"exact": [], "shared": [], "inside": P.items[:1], "outside": P.items[:1] * 300, "records": P.items[-1:] * 300}
+passages.fit(f, lambda: len(passages.show(f, [])))
+assert len(passages.show(f, [])) <= passages.LIMIT and len(f["outside"]) == 1 < len(f["records"]), "over the limit: other systems go first"
+np = passages.np
+best, everyone, last = np.arange(500, 0, -1), np.ones(500, bool), np.arange(500) >= 499
+assert 499 not in P._ranked([best], everyone) and 499 in P._ranked([best], everyone, last), "499 better ones of other systems do not push it out"
+
 # vectors: a passage is found through words it does not hold, each text is embedded once; without the model words still work
 import embed  # noqa: E402
 if model := embed.load():

@@ -32,6 +32,7 @@ import records
 
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
 DEEP = 200                   # pieces each of the two searches may put forward, for the notes and for each source
+LIMIT = 24000                # characters of one answer: Claude Code shows about 25k of a tool result
 NOTES = "notes"
 SHARED = "core/"             # notes that belong to every system
 PAGES, SHARED_BUDGET = 2, 1800   # shared pages named per call, and characters for their closest passages
@@ -168,18 +169,21 @@ class Passages:
                 out[i] += np.log(1 + (n - len(i) + 0.5) / (len(i) + 0.5)) * f * 2.2 / (f + 1.2 * (0.5 + 0.5 * self.len[i] / self.avg))
         return out
 
-    def _ranked(self, scores: list, among) -> Counter:
-        """The two searches merged by rank, over the pieces of one source."""
+    def _ranked(self, scores: list, among, group=None) -> Counter:
+        """The two searches merged by rank, over the pieces of one source. With `group` (a mask), the pieces in it and
+        the others each have DEEP places of their own, so neither can use up the other's; the order is the same."""
         rank: Counter = Counter()
         for s in scores:
             s = np.where(among, s, 0)
-            top = np.argsort(-s, kind="stable")[:DEEP]
-            for r, i in enumerate(top[s[top] > 0].tolist()):
-                rank[i] += 1 / (30 + r)
+            top = np.argsort(-s, kind="stable")
+            top = top[s[top] > 0]
+            for part in [slice(None)] if group is None else [group[top], ~group[top]]:
+                for r, i in zip(np.arange(len(top))[part][:DEEP].tolist(), top[part][:DEEP].tolist()):
+                    rank[i] += 1 / (30 + r)
         return rank
 
     def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
-             budget: int = 9000, per_file: int = 4, records_budget: int = 5000, pages: int = PAGES) -> dict:
+             budget: int = 18000, per_file: int = 4, records_budget: int = 5000, pages: int = PAGES) -> dict:
         """{"exact": [...], "shared": [...], "inside": [...], "outside": [...], "records": [...]}: whole passages, best first.
 
         pages: how many shared pages to name. 0 when the caller names them itself: no list of their own then,
@@ -189,12 +193,13 @@ class Passages:
         if self.vec is not None:
             scores.append(self.vec @ embed.load().query(situation))
         shared = self.shared & (pages > 0)
-        rank = self._ranked(scores, (self.source == NOTES) & ~shared)
+        want = {s.lower() for s in systems if s}
+        mine = np.array([bool(want & p["systems"]) for p in self.items], bool) if want else None
+        rank = self._ranked(scores, (self.source == NOTES) & ~shared, mine)
         common = self._ranked(scores, shared)
         for i in rank:
             if job and job in self.items[i]["jobs"]:
                 rank[i] *= 1.25
-        want = {s.lower() for s in systems if s}
         out = {"exact": [], "shared": [], "inside": [], "outside": [], "records": []}
         left = {"exact": budget // 4, "shared": SHARED_BUDGET, "inside": budget // 2, "outside": budget // 4, "records": records_budget}
         files, used = Counter(), set()
@@ -234,6 +239,13 @@ class Passages:
         while lists:                                      # one piece from each source in turn
             lists = [x for x in lists if any(take(i, "records") for i in x[2])]
         return out
+
+
+def fit(found: dict, size) -> None:
+    """Drop the weakest passages until size() is within LIMIT: first of other systems, then of other sources."""
+    for k in ("outside", "records"):
+        while size() > LIMIT and len(found[k]) > 1:
+            found[k].pop()
 
 
 def show(found: dict, systems: list[str]) -> str:

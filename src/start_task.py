@@ -15,7 +15,7 @@ import lookup
 import notes
 import passages
 
-LIMIT = 24000        # Claude Code shows about 25k characters of a tool result
+LIMIT = passages.LIMIT
 CLOSE = 0.6          # a runner-up this near the best system counts as "could be this one"
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d{2,6})\b", re.I)
 
@@ -201,8 +201,6 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
                 f"has happened so far in a few sentences, and have={','.join(ids)} so that you get only what is new."
                 + f"\n\n## Whole files on {main} (get_note)\n" + ", ".join(names))
 
-    for k in ("outside", "records"):                       # over the limit: the weakest from other systems go first, then other sources
-        while len(text) + len(rest()) > LIMIT and len(found_p[k]) > 1:
-            found_p[k].pop()
+    passages.fit(found_p, lambda: len(text) + len(rest()))
     text += rest()
     return text, {"match": found["match"], "kind": kind, "job": job, "system": main, "close": close, "chars": len(text)}
