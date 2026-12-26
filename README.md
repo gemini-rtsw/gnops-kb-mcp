@@ -68,15 +68,20 @@ line per system, and asks for the rest:
   without them the search uses words and tags alone. `EMBED_THREADS` limits the
   cores it uses (default: half, at most 8).
 - **Other sources** (`src/records.py`): fault reports, tickets, documents. One file per
-  source, `$KB_DATA/sources/<name>.jsonl`, one record per line with `key`, `title`,
-  `text`, and optionally `systems` and `created`. A new source needs no code. They
-  are searched together with the notes but listed apart, sources taking turns, with
-  source and date. The server picks up a new or changed file at the next refresh.
-  They are not in the notes repo and never sent anywhere; clean out secrets and
-  personal details first, every session can read them.
+  source, `<name>.jsonl.gz`, one record per line with `key`, `title`, `text`, and
+  optionally `systems` and `created`. A new source needs no code. They are searched
+  together with the notes but listed apart, sources taking turns, with source and date.
+- **Ready-made data** (`src/release.py`): the notes repo has a release, `kb-data`, with
+  the vectors and the other sources. The server gets it at the first start and looks
+  for newer files at every refresh, with the token that clones the notes. The notes
+  repo's pipeline makes the vectors on each merge (`src/build_vectors.py`). Without the
+  release the server embeds what is missing itself. A source can also be put by hand
+  in `$KB_DATA/sources`; it then goes before the release's file of that name. Clean out
+  secrets and personal details before a file goes in: every reader of the notes repo
+  can read it.
 - **What it needs:** up to 0.7 GB of memory with the notes alone, 1.5 GB with 64,000
-  passages and up to 2.3 GB while they are embedded. That takes about half an hour,
-  once; until it is done the search answers by words.
+  passages. Embedding those without the release takes about half an hour, once, and
+  up to 2.3 GB; until it is done the search answers by words.
 - **Tags** are guessed: the system from the folder and the names in the text, the
   job from its words. A person overrides them in a note's header,
   `tags: job=reboot; system=ted,ag`, or for one section with
@@ -129,6 +134,7 @@ mkdir -p /tmp/kb && chmod 777 /tmp/kb
 docker run --rm --network host -v /tmp/kb:/data gnops-kb-mcp:dev   # local-only notes repo
 python test_passages.py                                   # tags, exact lookup, routing, fallback
 KB_DATA=<dir with notes/> python check_start_task.py      # no warning is ever dropped
+python test_release.py                                     # the release download, no network
 python test_client.py http://localhost:8002/mcp            # --submit: also a real test proposal (test servers only)
 ./gemini-rtsw-ci/build_rpm.sh --profile lightweight --el 9
 ```

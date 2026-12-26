@@ -24,6 +24,8 @@ NAME="${GNOPS_KB_NAME:-gnops-kb-mcp}"
 ENV_FILE="$DIR/gnops-kb.env"
 URL="http://localhost:$PORT/mcp"
 
+PLATFORM=(--platform linux/amd64)
+
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -33,7 +35,10 @@ docker info >/dev/null 2>&1 || die "Docker is not running, or this user can't us
 
 # 2. Image (private on GHCR)
 say "Pulling $IMAGE"
-if ! docker pull --platform linux/amd64 "$IMAGE" >/dev/null; then
+if [ -n "${GNOPS_KB_IMAGE:-}" ] && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    say "Using the local image $IMAGE"       # built here, e.g. to try a branch
+    PLATFORM=()
+elif ! docker pull --platform linux/amd64 "$IMAGE" >/dev/null; then
     die "Could not pull $IMAGE. Log in to GHCR with a classic token that has read:packages:
        docker login ghcr.io
    then re-run this installer."
@@ -89,7 +94,7 @@ say "Settings in $ENV_FILE"
 # 4. Container (replaced only now that the new image is here)
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 say "Starting container $NAME on localhost:$PORT"
-docker run -d --name "$NAME" --restart unless-stopped --platform linux/amd64 \
+docker run -d --name "$NAME" --restart unless-stopped ${PLATFORM[@]+"${PLATFORM[@]}"} \
     -p "127.0.0.1:$PORT:8002" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     --env-file "$ENV_FILE" -v "$DIR/data:/data" \

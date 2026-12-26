@@ -145,10 +145,14 @@ class Passages:
         self.post = {w: (np.array(i, "int32"), np.array(n, "float32")) for w, (i, n) in post.items()}
         self.avg = float(self.len.mean()) if len(self.items) else 1.0
 
+    def texts(self) -> list[str]:
+        return [f"{p['where']}\n{p['text']}" for p in self.items]
+
     def add_vectors(self) -> None:
         """Slow the first time (every text once), quick after that."""
         if model := embed.load():
-            self.vec = model.passages([f"{p['where']}\n{p['text']}" for p in self.items]) if self.items else None
+            model.refill()
+            self.vec = model.passages(self.texts()) if self.items else None
 
     def _bm25(self, tokens: list[str]):
         n, out = len(self.items), np.zeros(len(self.items), "float32")

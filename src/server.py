@@ -47,6 +47,7 @@ import lookup
 import notes
 import passages
 import records
+import release
 import start_task as tasks
 
 REFRESH_SECONDS = int(os.environ.get("REFRESH_SECONDS", "300"))
@@ -130,12 +131,15 @@ def reload() -> None:
 def reindex() -> None:
     """Rebuild the search when a note changed. Takes seconds, so never in the way of an answer."""
     global _index, _passages, _indexed
+    if SMALL and _passages is not None:
+        release.fetch()
     if SMALL and (now := f"{notes.head()} {records.stamp()}") != _indexed:
         index = lookup.Index()
         new = passages.Passages(index.docs)
         if _passages is None:                 # first start: answer by words while the vectors are made
             _passages, _index = new, index
             _ready.set()
+            return reindex()                  # now with the release: ready-made vectors, other sources
         new.add_vectors()
         _passages, _index, _indexed = new, index, now
 

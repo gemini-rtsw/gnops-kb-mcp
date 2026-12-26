@@ -70,7 +70,7 @@ if model := embed.load():
     P.add_vectors()
     n = len(model.keys)
     P.add_vectors()
-    assert len(model.keys) == n and model._read()[1].shape[0] == n, "kept, not embedded again"
+    assert len(model.keys) == n and model._read(embed.CACHE)[1].shape[0] == n, "kept, not embedded again"
     v = model.passages(["Press ctrl-x to reboot the crate.", "The mirror cover motor has a new belt."]) @ model.query("how do I restart the electronics")
     assert v[0] > v[1], v
 P.vec = None

@@ -2,7 +2,8 @@
 
 A small open model (granite-embedding-small-english-r2, Apache-2.0) turns each passage into 384 numbers on
 this server's CPU; nothing is sent out. Each text is embedded once: the vectors are kept under KB_DATA by the
-hash of the text, so after a change only the new passages cost time.
+hash of the text, so after a change only the new passages cost time. Most come ready-made with the notes repo's
+release (release.py).
 
 Without the model, load() returns None and the search runs on words and tags alone.
 """
@@ -13,18 +14,25 @@ import threading
 from pathlib import Path
 
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")     # leave the host its cores; read when numpy loads
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"               # onnxruntime reports its use to Microsoft otherwise
 import numpy as np  # noqa: E402
 
 DIR = Path(os.environ.get("EMBED_DIR", Path(__file__).parent / "embedder"))
 CACHE = Path(os.environ.get("EMBED_CACHE", Path(os.environ.get("KB_DATA", "/data")) / "vectors"))
+RELEASE = Path(os.environ.get("KB_DATA", "/data")) / "release"
 THREADS = int(os.environ.get("EMBED_THREADS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
 MOST, BATCH, SAVE = 512, 16, 4000       # tokens read of a text; texts at once; texts between two saves
+
+
+def _key(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:20]
 
 
 class Embedder:
     def __init__(self):
         import onnxruntime
         import tokenizers
+        onnxruntime.disable_telemetry_events()
         opt = onnxruntime.SessionOptions()
         opt.intra_op_num_threads = THREADS
         self.session = onnxruntime.InferenceSession(str(DIR / "model.onnx"), opt, providers=["CPUExecutionProvider"])
@@ -33,7 +41,8 @@ class Embedder:
         self.cut = tokenizers.Truncation(max_length=MOST)
         self.name = hashlib.sha256((DIR / "model.onnx").read_bytes()).hexdigest()[:12]
         self.lock = threading.Lock()
-        self.keys, self.kept = self._read()
+        self.keys, self.kept = self._read(CACHE)
+        self.refill()
 
     def _run(self, texts: list[str]):
         enc = [list(e.ids) for e in self.tok.encode_batch(texts, padding=None, truncation=self.cut)]
@@ -56,12 +65,30 @@ class Embedder:
         return self._run([text])[0]
 
     # kept between restarts: one row per text, found by the hash of the text
-    def _read(self):
+    def _read(self, where: Path):
         try:
-            with np.load(CACHE / f"{self.name}.npz") as z:
+            with np.load(where / f"{self.name}.npz") as z:
                 return {k: i for i, k in enumerate(z["keys"].tolist())}, z["vectors"]
         except Exception:      # noqa: BLE001  none yet, or cut short: embed again
             return {}, None
+
+    def refill(self) -> None:
+        """Take in the vectors of the release that are not here yet."""
+        with self.lock:
+            keys, rows = self._read(RELEASE)
+            new = [k for k in keys if k not in self.keys]
+            if new:
+                rows = rows[[keys[k] for k in new]]
+                self.kept = rows if self.kept is None else np.vstack([self.kept, rows])
+                for k in new:
+                    self.keys[k] = len(self.keys)
+
+    def export(self, texts: list[str], where: Path) -> str:
+        """The vectors of these texts and no others, as a file for the release."""
+        keys = list(dict.fromkeys(_key(t) for t in texts))
+        tmp = where / f"{self.name}.tmp.npz"
+        np.savez(tmp, keys=np.array(keys), vectors=self.kept[[self.keys[k] for k in keys]])
+        return tmp.replace(where / f"{self.name}.npz").name
 
     def _write(self, keys: list[str], rows) -> None:
         CACHE.mkdir(parents=True, exist_ok=True)
@@ -72,7 +99,7 @@ class Embedder:
     def passages(self, texts: list[str]):
         """One row per text; only texts not seen before are embedded."""
         with self.lock:
-            want = [hashlib.sha256(t.encode()).hexdigest()[:20] for t in texts]
+            want = [_key(t) for t in texts]
             new = [i for i, k in enumerate(want) if k not in self.keys]
             new = list({want[i]: i for i in new}.values())
             for at in range(0, len(new), SAVE):
