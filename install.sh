@@ -13,7 +13,8 @@
 #     Contents + Pull requests read/write), asked for below and stored in the env file
 #
 # Overrides (environment): GNOPS_KB_IMAGE, GNOPS_KB_PORT (8002), GNOPS_KB_DIR (~/.gnops-kb),
-# GNOPS_KB_NAME (container, gnops-kb-mcp), GITHUB_TOKEN (skips the prompt).
+# GNOPS_KB_NAME (container, gnops-kb-mcp), GITHUB_TOKEN (skips the prompt), CORE_MODE, and to try
+# a branch: GNOPS_KB_IMAGE as built on this machine, NOTES_BRANCH.
 # Written for bash 3.2 (macOS).
 set -euo pipefail
 
@@ -83,7 +84,7 @@ fi
     umask 077
     cat > "$ENV_FILE" <<EOF
 NOTES_REMOTE=https://github.com/gemini-rtsw/gnops-kb-notes.git
-NOTES_BRANCH=main
+NOTES_BRANCH=${NOTES_BRANCH:-main}
 GITHUB_TOKEN=$token
 REFRESH_SECONDS=300
 CORE_MODE=$mode
