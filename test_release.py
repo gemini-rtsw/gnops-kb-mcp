@@ -68,5 +68,6 @@ files["tickets.jsonl.gz"] = files.pop("faults.jsonl.gz")
 release.fetch()
 assert not (data / "release" / "faults.jsonl.gz").exists(), "taken out of the release: gone here"
 web.shutdown()
+web.server_close()
 assert release.fetch() is False, "no connection: carry on"
 print("all passed")
