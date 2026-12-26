@@ -46,6 +46,16 @@ text, rec = start_task.start_task(lookup.Index(), P, "alpha work for ABC-123")
 assert rec["kind"] == "tr" and rec["system"] == "alpha" and "- core/steps.md:" in text and "ABC-123: **not in the KB**" in text, text
 assert "alpha is an instrument." in text, "warnings are always shown"
 
+# shared pages (core/) have a list of their own, whatever system is named, and are never called another system's
+(tmp / "notes/core/moving.md").write_text("---\ntitle: Moving house\ndescription: x\n---\n## Order\nPack the boxes, then book the van.\n")
+(tmp / "notes/core/paint.md").write_text("---\ntitle: Paint\ndescription: x\n---\n## Order\nSand the wall, then book the van.\n")
+Q = passages.Passages(lookup.Index().docs)
+f = Q.find("the detector crate is packed, now book the van and the boxes", ["alpha"])
+assert ids(f, "shared") == ["core/moving.md", "core/paint.md"] and "notes/alpha/reboot.md" in ids(f, "inside"), f["shared"]
+assert not [p for k in ("inside", "outside") for p in ids(f, k) if p.startswith("core/")], "only in their own list"
+f = Q.find("book the van", ["alpha"], pages=0)
+assert not f["shared"] and "core/moving.md" in ids(f, "outside"), "ranked with the notes when the caller names them itself"
+
 # records: every source is a file with one shape; sources take turns, apart from the notes, with source and date
 import json  # noqa: E402
 import records  # noqa: E402

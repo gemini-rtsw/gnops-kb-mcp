@@ -322,7 +322,8 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
 
     situation: a few sentences on what is happening: what was reported, done, seen, and what comes next
     (error text, PVs, addresses and ticket keys as written). Returns whole passages: exact matches first,
-    then the closest in meaning for the tagged systems, then the closest from other systems, marked as such,
+    then the two shared pages that fit best (how a change goes to production, how we migrate ...; read one with
+    get_note before the step it covers), then the closest in meaning for the tagged systems, then the closest from other systems, marked as such,
     then records from other sources (fault reports, tickets, documents) with their source and date.
     """
     _gate(ctx, core_key, "find", query=situation, system=system, job=job)

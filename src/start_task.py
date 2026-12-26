@@ -188,12 +188,21 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
 
     # 3. The passages closest to the situation, whole, whatever file they are in.
     job = job_of(task, kind)
-    found_p = ps.find(task, [main, *close], job, budget=min(11000, max(5000, LIMIT - len(text) - 2500)))
-    text += "\n\n" + passages.show(found_p, [main, *close])
-    ids = [p["id"] for k in found_p.values() for p in k]
-    text += ("\n\n## What to do next\nThese passages fit the situation as it is now. Each time the person reports something "
-             "new (a step done, an error, a different system) and before you say the job is finished, call find with what "
-             f"has happened so far in a few sentences, and have={','.join(ids)} so that you get only what is new.")
+    pages = 0 if first else passages.PAGES                 # CORE.md's header named the shared pages: leave the room to the notes
+    room = LIMIT - len(text) - 2500 - (passages.SHARED_BUDGET if pages else 0)
+    found_p = ps.find(task, [main, *close], job, budget=min(11000, max(5000, room)), pages=pages)
     names = [d["path"] for d in ix.docs if d["system"] == main and d["path"] not in used]
-    text += f"\n\n## Whole files on {main} (get_note)\n" + ", ".join(names)
+
+    def rest() -> str:
+        ids = [p["id"] for k in found_p.values() for p in k]
+        return ("\n\n" + passages.show(found_p, [main, *close])
+                + "\n\n## What to do next\nThese passages fit the situation as it is now. Each time the person reports something "
+                "new (a step done, an error, a different system) and before you say the job is finished, call find with what "
+                f"has happened so far in a few sentences, and have={','.join(ids)} so that you get only what is new."
+                + f"\n\n## Whole files on {main} (get_note)\n" + ", ".join(names))
+
+    for k in ("outside", "records"):                       # over the limit: the weakest from other systems go first, then other sources
+        while len(text) + len(rest()) > LIMIT and len(found_p[k]) > 1:
+            found_p[k].pop()
+    text += rest()
     return text, {"match": found["match"], "kind": kind, "job": job, "system": main, "close": close, "chars": len(text)}

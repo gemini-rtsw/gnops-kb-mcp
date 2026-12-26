@@ -52,7 +52,7 @@ line per system, and asks for the rest:
 | MCP | What it does |
 |---|---|
 | `start_task(task)` | first call for a task: names the system it matched and the runners-up, gives that system's warnings in full, a procedure card if there is one (`kind: procedure` in the note's header), what to read before the first step, and the passages closest to the task. Says "No match" when the KB has nothing |
-| `find(situation, system, job, have)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning for the systems named (rare words and vectors, merged), then the closest from other systems, marked as such, then other sources. `have` lists passage ids the session already holds |
+| `find(situation, system, job, have)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then one passage of each of the two shared pages (`core/`) that fit best, then the closest in meaning for the systems named (rare words and vectors, merged), then the closest from other systems, marked as such, then other sources. `have` lists passage ids the session already holds |
 
 - **Turn on:** set `CORE_MODE=small` and restart. **Turn off:** `full`, restart.
   On a shared server the setting is in `/etc/sysconfig/gnops-kb-mcp`; with the

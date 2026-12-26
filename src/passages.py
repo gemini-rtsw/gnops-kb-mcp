@@ -13,6 +13,9 @@ find() keeps the kinds of match apart:
   exact    a ticket, IP, PV or file:line in the question is looked up, never compared by likeness
   tags     system filters the notes; other systems' pieces come back in a separate list, named as such
   meaning  rare words (BM25) and vectors (embed.py), merged by rank; the job tag moves a piece up
+  shared   pages for every system (core/: how a change goes to production, how we migrate ...) have a list of
+           their own. Beside a system's own words they always lose, and a job that turns into another kind of
+           job needs a page that its first message gave no reason to name
   records  the other sources (records.py) are in the same index with a source and a date. They take turns, the
            best of each first, in a list of their own, so a source of any size cannot push the notes out
 """
@@ -30,6 +33,8 @@ import records
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
 DEEP = 200                   # pieces each of the two searches may put forward, for the notes and for each source
 NOTES = "notes"
+SHARED = "core/"             # notes that belong to every system
+PAGES, SHARED_BUDGET = 2, 1800   # shared pages named per call, and characters for their closest passages
 JOBS = {
     "reboot": r"\breboot|\breset\b|ctrl-?x|sysreset|power.?cycl|boot bar|relay",
     "restart": r"\brestart|systemctl|\binit\b",
@@ -126,6 +131,7 @@ class Passages:
         self._count()
         self.vec = None                     # words answer at once; add_vectors() follows
         self.source = np.array([p["source"] for p in self.items])
+        self.shared = np.array([p["path"].startswith(SHARED) for p in self.items], bool)
         self.by_exact: dict[str, list[int]] = defaultdict(list)
         for i, p in enumerate(self.items):
             for x in p["exact"]:
@@ -173,19 +179,24 @@ class Passages:
         return rank
 
     def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
-             budget: int = 9000, per_file: int = 4, records_budget: int = 5000) -> dict:
-        """{"exact": [...], "inside": [...], "outside": [...], "records": [...]}: whole passages, best first."""
+             budget: int = 9000, per_file: int = 4, records_budget: int = 5000, pages: int = PAGES) -> dict:
+        """{"exact": [...], "shared": [...], "inside": [...], "outside": [...], "records": [...]}: whole passages, best first.
+
+        pages: how many shared pages to name. 0 when the caller names them itself: no list of their own then,
+        they are ranked with the other notes."""
         toks = lookup.words(situation)
         scores = [self._bm25(toks)]
         if self.vec is not None:
             scores.append(self.vec @ embed.load().query(situation))
-        rank = self._ranked(scores, self.source == NOTES)
+        shared = self.shared & (pages > 0)
+        rank = self._ranked(scores, (self.source == NOTES) & ~shared)
+        common = self._ranked(scores, shared)
         for i in rank:
             if job and job in self.items[i]["jobs"]:
                 rank[i] *= 1.25
         want = {s.lower() for s in systems if s}
-        out = {"exact": [], "inside": [], "outside": [], "records": []}
-        left = {"exact": budget // 4, "inside": budget // 2, "outside": budget // 4, "records": records_budget}
+        out = {"exact": [], "shared": [], "inside": [], "outside": [], "records": []}
+        left = {"exact": budget // 4, "shared": SHARED_BUDGET, "inside": budget // 2, "outside": budget // 4, "records": records_budget}
         files, used = Counter(), set()
 
         def take(i: int, k: str) -> bool:
@@ -203,9 +214,15 @@ class Passages:
         hits = {i for x in asked for i in self.by_exact.get(x, ())}
         # the record that is the ticket asked for, then notes, then records that only mention it
         order = sorted(hits, key=lambda i: (self.items[i]["path"].rpartition("/")[2].lower() not in asked,
-                                            self.items[i]["source"] != NOTES, -rank[i], i))
+                                            self.items[i]["source"] != NOTES, -rank[i] - common[i], i))
         for i in order:
             take(i, "exact")
+        named = set()
+        for i, _ in common.most_common():                 # the closest passage of each of the closest pages
+            if len(out["shared"]) >= pages:
+                break
+            if self.items[i]["path"] not in named and take(i, "shared"):
+                named.add(self.items[i]["path"])
         for i, _ in rank.most_common():
             take(i, "inside" if not want or want & self.items[i]["systems"] else "outside")
         lists = []
@@ -223,6 +240,8 @@ def show(found: dict, systems: list[str]) -> str:
     """The passages as text, each with its id, file and tags."""
     who = " or ".join(systems) or "any system"
     heads = {"exact": "Exact matches (ticket, address, PV or code line you named)",
+             "shared": "Shared pages, for every system: the two closest, one passage of each. If one fits what comes next, "
+                       "read the whole page (get_note) before that step",
              "inside": f"Closest in meaning, tagged {who}",
              "outside": f"Closest in meaning, NOT tagged {who}: another system; check that it applies",
              "records": "From other sources (fault reports, tickets, documents): what was written at the time, not reviewed. "
