@@ -52,8 +52,9 @@ install -dm 0750 %{buildroot}%{_sharedstatedir}/%{name}
 
 %changelog
 * Thu Dec 24 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-1
-- CORE_MODE=small: a short core, start_task and find (words, vectors,
-  tags and a re-ranker) instead of the whole core up front. Off by default; the full core is unchanged.
+- CORE_MODE=small: a short core, start_task and find (words, an embedding model
+  and tags) instead of the whole core up front. Off by default; the full core is unchanged.
+- Other sources (faults, tickets) from /var/lib/gnops-kb-mcp/sources, searched beside the notes.
 
 * Thu Oct 29 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.1.0-1
 - Initial package: briefings, notes search, distill prompts and

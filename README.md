@@ -52,21 +52,31 @@ line per system, and asks for the rest:
 | MCP | What it does |
 |---|---|
 | `start_task(task)` | first call for a task: names the system it matched and the runners-up, gives that system's warnings in full, a procedure card if there is one (`kind: procedure` in the note's header), what to read before the first step, and the passages closest to the task. Says "No match" when the KB has nothing |
-| `find(situation, system, job, have)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning for the systems named (rare words and vectors, merged, then re-ranked), then the closest from other systems, marked as such. `have` lists passage ids the session already holds |
+| `find(situation, system, job, have)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning for the systems named (rare words and vectors, merged), then the closest from other systems, marked as such, then other sources. `have` lists passage ids the session already holds |
 
 - **Turn on:** set `CORE_MODE=small` and restart. **Turn off:** `full`, restart.
   On a shared server the setting is in `/etc/sysconfig/gnops-kb-mcp`; with the
   installer, `CORE_MODE=small` in front of `bash` (kept across re-runs).
 - Without a `CORE.md` in the notes the server says so in its log and stays on full.
 - `CORE.md`'s header says what to read first for which job (`routing()` in `src/start_task.py`).
-- **Re-ranker** (`src/rerank.py`): a 23 MB open model (MiniLM, Apache-2.0) that is
-  part of the image. It reads the best 40 passages of each search again and puts
-  them in order, on the server's CPU, in about a second. Outside the image, put
-  the two files the Dockerfile names in `RERANK_DIR`; without them the search
-  keeps its first order.
-- **Vectors** (`src/embed.py`) are learned from the notes on the server when a note
-  changes. Nothing is sent out. An open embedding
-  model can replace them there without touching the rest.
+- **How it searches:** rare words and vectors each rank all passages; the two orders
+  are merged. There is no re-ranker: neither open one tried (MiniLM, GTE) improved on this.
+- **Vectors** (`src/embed.py`): a 195 MB open model that is part of the image
+  (granite-embedding-small-english-r2, Apache-2.0), run on the server's CPU.
+  Nothing is sent out. Each text is embedded once and kept in `$KB_DATA/vectors`.
+  Outside the image, put the three files the Dockerfile names in `EMBED_DIR`;
+  without them the search uses words and tags alone. `EMBED_THREADS` limits the
+  cores it uses (default: half, at most 8).
+- **Other sources** (`src/records.py`): fault reports, tickets, documents. One file per
+  source, `$KB_DATA/sources/<name>.jsonl`, one record per line with `key`, `title`,
+  `text`, and optionally `systems` and `created`. A new source needs no code. They
+  are searched together with the notes but listed apart, sources taking turns, with
+  source and date. The server picks up a new or changed file at the next refresh.
+  They are not in the notes repo and never sent anywhere; clean out secrets and
+  personal details first, every session can read them.
+- **What it needs:** up to 0.7 GB of memory with the notes alone, 1.5 GB with 64,000
+  passages and up to 2.3 GB while they are embedded. That takes about half an hour,
+  once; until it is done the search answers by words.
 - **Tags** are guessed: the system from the folder and the names in the text, the
   job from its words. A person overrides them in a note's header,
   `tags: job=reboot; system=ted,ag`, or for one section with

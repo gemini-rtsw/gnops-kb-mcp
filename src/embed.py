@@ -1,64 +1,100 @@
 """Vectors for the passages, so that text on the same subject is found when the words differ.
 
-  build(token_lists) -> Vectors or None;  Vectors.query(tokens) -> similarity to each passage
+A small open model (granite-embedding-small-english-r2, Apache-2.0) turns each passage into 384 numbers on
+this server's CPU; nothing is sent out. Each text is embedded once: the vectors are kept under KB_DATA by the
+hash of the text, so after a change only the new passages cost time.
 
-The dimensions are learned from the notes themselves (LSA): words used in the same passages end up
-near each other. No model, no download, nothing leaves the server, and they are rebuilt whenever a
-note changes. An open embedding model would replace build() and query() and nothing else.
-Without numpy build() returns None and the search runs on words and tags alone.
+Without the model, load() returns None and the search runs on words and tags alone.
 """
 
-import math
+import hashlib
 import os
-from collections import Counter
+import threading
+from pathlib import Path
 
-# Leave the host its cores: with all of them, two servers starting together stall each other.
-# Read when numpy loads, so it is set here, before anything loads it.
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")     # leave the host its cores; read when numpy loads
+import numpy as np  # noqa: E402
 
-DIM = 150
-SAMPLE = 4000      # learn the dimensions from at most this many passages; the rest are projected
-CHUNK = 2000       # rows held in memory at once
-
-
-class Vectors:
-    def __init__(self, token_lists: list[list[str]]):
-        import numpy as np
-        self.np = np
-        n = len(token_lists)
-        df = Counter(w for t in token_lists for w in set(t))
-        words = sorted(w for w, c in df.items() if 2 <= c < max(n * 0.3, 3))
-        self.vocab = {w: i for i, w in enumerate(words)}
-        self.idf = [math.log(n / df[w]) for w in words]
-        step = max(1, math.ceil(n / SAMPLE))
-        m = self._matrix(token_lists[::step])
-        val, vec = np.linalg.eigh(m @ m.T)
-        keep = [i for i in range(len(val) - 1, -1, -1) if val[i] > 1e-6][:DIM]
-        self.terms = (m.T @ vec[:, keep]) / np.sqrt(val[keep])
-        self.docs = np.vstack([self._project(token_lists[i:i + CHUNK]) for i in range(0, n, CHUNK)])
-
-    def _unit(self, m):
-        return m / (self.np.linalg.norm(m, axis=1, keepdims=True) + 1e-9)
-
-    def _matrix(self, token_lists: list[list[str]]):
-        m = self.np.zeros((len(token_lists), len(self.vocab)), dtype="float32")
-        for r, tokens in enumerate(token_lists):
-            for w, c in Counter(tokens).items():
-                i = self.vocab.get(w)
-                if i is not None:
-                    m[r, i] = (1 + math.log(c)) * self.idf[i]
-        return self._unit(m)
-
-    def _project(self, token_lists: list[list[str]]):
-        return self._unit(self._matrix(token_lists) @ self.terms).astype("float32")
-
-    def query(self, tokens: list[str]) -> list[float]:
-        return (self.docs @ self._project([tokens])[0]).tolist()
+DIR = Path(os.environ.get("EMBED_DIR", Path(__file__).parent / "embedder"))
+CACHE = Path(os.environ.get("EMBED_CACHE", Path(os.environ.get("KB_DATA", "/data")) / "vectors"))
+THREADS = int(os.environ.get("EMBED_THREADS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
+MOST, BATCH, SAVE = 512, 16, 4000       # tokens read of a text; texts at once; texts between two saves
 
 
-def build(token_lists: list[list[str]]) -> Vectors | None:
-    try:
-        return Vectors(token_lists) if len(token_lists) > 1 else None
-    except ImportError:
-        print("numpy is not installed: searching by words and tags only, no vectors", flush=True)
-        return None
+class Embedder:
+    def __init__(self):
+        import onnxruntime
+        import tokenizers
+        opt = onnxruntime.SessionOptions()
+        opt.intra_op_num_threads = THREADS
+        self.session = onnxruntime.InferenceSession(str(DIR / "model.onnx"), opt, providers=["CPUExecutionProvider"])
+        self.inputs = {i.name for i in self.session.get_inputs()}
+        self.tok = tokenizers.Tokenizer.from_file(str(DIR / "tokenizer.json")).compile()
+        self.cut = tokenizers.Truncation(max_length=MOST)
+        self.name = hashlib.sha256((DIR / "model.onnx").read_bytes()).hexdigest()[:12]
+        self.lock = threading.Lock()
+        self.keys, self.kept = self._read()
+
+    def _run(self, texts: list[str]):
+        enc = [list(e.ids) for e in self.tok.encode_batch(texts, padding=None, truncation=self.cut)]
+        out = None
+        order = sorted(range(len(enc)), key=lambda i: len(enc[i]))      # similar lengths together: little padding
+        for at in range(0, len(order), BATCH):
+            part = order[at:at + BATCH]
+            n = max(len(enc[i]) for i in part)
+            ids, mask = np.zeros((len(part), n), "int64"), np.zeros((len(part), n), "int64")
+            for r, i in enumerate(part):
+                ids[r, :len(enc[i])], mask[r, :len(enc[i])] = enc[i], 1
+            feed = {"input_ids": ids, "attention_mask": mask, "token_type_ids": np.zeros_like(ids)}
+            v = self.session.run(["last_hidden_state"], {k: x for k, x in feed.items() if k in self.inputs})[0][:, 0]
+            v = v / np.linalg.norm(v, axis=1, keepdims=True)
+            out = np.zeros((len(enc), v.shape[1]), "float32") if out is None else out
+            out[part] = v
+        return out
+
+    def query(self, text: str):
+        return self._run([text])[0]
+
+    # kept between restarts: one row per text, found by the hash of the text
+    def _read(self):
+        try:
+            with np.load(CACHE / f"{self.name}.npz") as z:
+                return {k: i for i, k in enumerate(z["keys"].tolist())}, z["vectors"]
+        except Exception:      # noqa: BLE001  none yet, or cut short: embed again
+            return {}, None
+
+    def _write(self, keys: list[str], rows) -> None:
+        CACHE.mkdir(parents=True, exist_ok=True)
+        tmp = CACHE / f"{self.name}.{os.getpid()}.tmp.npz"
+        np.savez(tmp, keys=np.array(keys), vectors=rows)
+        tmp.replace(CACHE / f"{self.name}.npz")
+
+    def passages(self, texts: list[str]):
+        """One row per text; only texts not seen before are embedded."""
+        with self.lock:
+            want = [hashlib.sha256(t.encode()).hexdigest()[:20] for t in texts]
+            new = [i for i, k in enumerate(want) if k not in self.keys]
+            new = list({want[i]: i for i in new}.values())
+            for at in range(0, len(new), SAVE):
+                part = new[at:at + SAVE]
+                got = self._run([texts[i] for i in part]).astype("float16")
+                self.kept = got if self.kept is None else np.vstack([self.kept, got])
+                for i in part:
+                    self.keys[want[i]] = len(self.keys)
+                self._write(list(self.keys), self.kept)
+                print(f"embedded {at + len(part)} of {len(new)} new passages", flush=True)
+            return self.kept[[self.keys[k] for k in want]].astype("float32")
+
+
+_model: Embedder | None = None
+
+
+def load() -> Embedder | None:
+    """The model, loaded once."""
+    global _model
+    if _model is None:
+        try:
+            _model = Embedder()
+        except Exception as e:      # noqa: BLE001  a missing file, package or CPU feature: the search works without it
+            print(f"no embedding model, searching by words and tags only: {type(e).__name__}: {e}", flush=True)
+    return _model

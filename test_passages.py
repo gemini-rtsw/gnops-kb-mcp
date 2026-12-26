@@ -46,38 +46,33 @@ text, rec = start_task.start_task(lookup.Index(), P, "alpha work for ABC-123")
 assert rec["kind"] == "tr" and rec["system"] == "alpha" and "- core/steps.md:" in text and "ABC-123: **not in the KB**" in text, text
 assert "alpha is an instrument." in text, "warnings are always shown"
 
-# vectors: a passage is found through words it does not hold; without numpy the search still works
+# records: every source is a file with one shape; sources take turns, apart from the notes, with source and date
+import json  # noqa: E402
+import records  # noqa: E402
+src = tmp / "sources"
+src.mkdir()
+row = lambda k, t, **x: json.dumps({"key": k, "title": t, "text": "The detector crate stopped.", **x}) + "\n"  # noqa: E731
+(src / "faults.jsonl").write_text("".join(row(f"FLT-{i}", f"Crate stopped {i}", systems=["alpha"], created="2020-01-02") for i in range(100, 160)) + "not json\n")
+(src / "docs.jsonl").write_text(row("crate.txt", "Crate manual"))
+records.DIR = str(src)
+before = P.find("the detector crate stopped", ["alpha"])
+P = passages.Passages(lookup.Index().docs)
+f = P.find("the detector crate stopped", ["alpha"])
+assert ids(f, "inside") == ids(before, "inside"), "60 fault records do not move the notes"
+assert {p["source"] for p in f["records"][:2]} == {"faults", "docs"}, "a small source gets its turn"
+assert ids(P.find("what was FLT-123"), "exact")[0] == "faults/FLT-123", "a ticket key finds its record"
+shown = passages.show(f, ["alpha"])
+assert "(faults, 2020-01-02, alpha)" in shown and "not reviewed" in shown, shown
+
+# vectors: a passage is found through words it does not hold, each text is embedded once; without the model words still work
 import embed  # noqa: E402
-sim = None
-if P.vec:
-    toks = [["crate", "reset"], ["crate", "reset", "console"], ["reset", "console"], ["mirror", "cover"], ["mirror", "cover", "motor"], ["cover", "motor"]]
-    embed.DIM = 2                              # two subjects, two dimensions
-    sim = embed.Vectors(toks).query(["crate"])
-    assert sim[2] > max(sim[3:]), "crate is nearer to reset, console than to mirror, cover"
-
-
-# re-ranker: its order wins, and when it is missing or fails the first order stands
-class Fake:
-    def scores(self, q, texts):
-        return [float("nine" in t) for t in texts]
-
-
-class Broken:
-    def scores(self, q, texts):
-        raise RuntimeError("no")
-
-
-real, P.reranker = P.reranker, None
-first = [p["path"] for p in P.find("press ctrl-x on the alpha console")["inside"]]
-P.reranker = Fake()
-assert ids(P.find("press ctrl-x on the alpha console"), "inside")[0] == "notes/beta/reboot.md", "the re-ranker's order"
-assert "notes/beta/reboot.md" in ids(P.find("press ctrl-x on the console", ["alpha"]), "outside"), "it cannot cross the tags"
-P.reranker = Broken()
-assert ids(P.find("press ctrl-x on the alpha console"), "inside") == first, "a failure keeps the first order"
-if real:
-    got = real.scores("how do I restart the crate", ["Press ctrl-x to reboot the crate.", "The mirror cover motor has a new belt."])
-    assert got[0] > got[1], got
-P.reranker = None
+if model := embed.load():
+    P.add_vectors()
+    n = len(model.keys)
+    P.add_vectors()
+    assert len(model.keys) == n and model._read()[1].shape[0] == n, "kept, not embedded again"
+    v = model.passages(["Press ctrl-x to reboot the crate.", "The mirror cover motor has a new belt."]) @ model.query("how do I restart the electronics")
+    assert v[0] > v[1], v
 P.vec = None
 assert ids(P.find("reboot the detector crate", ["alpha"]), "inside"), "words and tags alone"
-print("all passed; vectors", "on" if sim else "off", "| re-ranker", "on" if real else "off")
+print("all passed; vectors", "on" if model else "off")

@@ -9,25 +9,27 @@ from the words. A person overrides the guess in the text, for a file or for one 
     tags: job=reboot; system=ted,ag            (in the file header)
     <!-- tags: job=reboot; system=ted,ag -->   (under a heading)
 
-find() keeps the three kinds of match apart:
+find() keeps the kinds of match apart:
   exact    a ticket, IP, PV or file:line in the question is looked up, never compared by likeness
-  tags     system filters; other systems' pieces come back in a separate list, named as such
-  meaning  rare words (BM25) and vectors (embed.py), merged by rank; the job tag moves a piece up;
-           then a small model reads the best NEAR + FAR pieces again and puts them in order (rerank.py)
+  tags     system filters the notes; other systems' pieces come back in a separate list, named as such
+  meaning  rare words (BM25) and vectors (embed.py), merged by rank; the job tag moves a piece up
+  records  the other sources (records.py) are in the same index with a source and a date. They take turns, the
+           best of each first, in a list of their own, so a source of any size cannot push the notes out
 """
 
 import hashlib
-import math
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 
 import embed
 import lookup
 import notes
-import rerank
+import numpy as np
+import records
 
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
-NEAR, FAR = 30, 10           # pieces the re-ranker reads: of the systems asked for, and of others
+DEEP = 200                   # pieces each of the two searches may put forward, for the notes and for each source
+NOTES = "notes"
 JOBS = {
     "reboot": r"\breboot|\breset\b|ctrl-?x|sysreset|power.?cycl|boot bar|relay",
     "restart": r"\brestart|systemctl|\binit\b",
@@ -108,76 +110,108 @@ class Passages:
                     also = {s for s, rx in name_rx.items() if rx.search(full)}
                     jobs = {j for j, rx in JOB_RX.items() if rx.search(full)}
                     self.items.append({
-                        "id": hashlib.sha256(f"{d['path']}\0{full}".encode()).hexdigest()[:6],
+                        "id": hashlib.sha256(f"{d['path']}\0{full}".encode()).hexdigest()[:8], "source": NOTES, "date": "",
                         "path": d["path"], "where": where, "text": text, "home": d["system"],
                         "systems": human.get("system") or ({d["system"]} | also) - {""},
                         "jobs": human.get("job") or jobs, "human": bool(human),
                         "exact": {x.lower() for x in EXACT.findall(full)}})
-        toks = [lookup.words(f"{p['home']} {p['path'][:-3]} {p['where']} {p['text']}") for p in self.items]
-        self.tf = [Counter(t) for t in toks]
-        self.len = [len(t) for t in toks]
-        self.avg = sum(self.len) / max(len(toks), 1)
-        self.df = Counter(w for t in self.tf for w in t)
-        self.vec = embed.build(toks)
-        self.reranker = rerank.load()
+        for r in records.load():
+            where = f"{r['key']}: {r['title']}"
+            for text in _cut(r["text"].strip()) or [""]:
+                full = f"{where}\n{text}"
+                self.items.append({
+                    "id": hashlib.sha256(f"{r['source']}\0{full}".encode()).hexdigest()[:8], "source": r["source"], "date": r["date"],
+                    "path": f"{r['source']}/{r['key']}", "where": where, "text": text, "home": "", "systems": r["systems"],
+                    "jobs": set(), "human": False, "exact": {x.lower() for x in EXACT.findall(full)}})
+        self._count()
+        self.vec = None                     # words answer at once; add_vectors() follows
+        self.source = np.array([p["source"] for p in self.items])
+        self.by_exact: dict[str, list[int]] = defaultdict(list)
+        for i, p in enumerate(self.items):
+            for x in p["exact"]:
+                self.by_exact[x].append(i)
 
-    def _bm25(self, tokens: list[str]) -> list[float]:
-        n, out = len(self.items), [0.0] * len(self.items)
+    def _count(self) -> None:
+        """For each word, the pieces that hold it and how often."""
+        post: dict[str, tuple[list, list]] = defaultdict(lambda: ([], []))
+        self.len = np.zeros(len(self.items), "float32")
+        for i, p in enumerate(self.items):
+            name = f"{p['home']} {p['path'][:-3]} " if p["source"] == NOTES else ""
+            toks = lookup.words(f"{name}{p['where']} {p['text']}")
+            self.len[i] = len(toks)
+            for w, n in Counter(toks).items():
+                post[w][0].append(i)
+                post[w][1].append(n)
+        self.post = {w: (np.array(i, "int32"), np.array(n, "float32")) for w, (i, n) in post.items()}
+        self.avg = float(self.len.mean()) if len(self.items) else 1.0
+
+    def add_vectors(self) -> None:
+        """Slow the first time (every text once), quick after that."""
+        if model := embed.load():
+            self.vec = model.passages([f"{p['where']}\n{p['text']}" for p in self.items]) if self.items else None
+
+    def _bm25(self, tokens: list[str]):
+        n, out = len(self.items), np.zeros(len(self.items), "float32")
         for w in set(tokens):
-            df = self.df.get(w, 0)
-            if not df:
-                continue
-            idf = math.log(1 + (n - df + 0.5) / (df + 0.5))
-            for i, tf in enumerate(self.tf):
-                f = tf.get(w, 0)
-                if f:
-                    out[i] += idf * f * 2.2 / (f + 1.2 * (0.5 + 0.5 * self.len[i] / self.avg))
+            if w in self.post:
+                i, f = self.post[w]
+                out[i] += np.log(1 + (n - len(i) + 0.5) / (len(i) + 0.5)) * f * 2.2 / (f + 1.2 * (0.5 + 0.5 * self.len[i] / self.avg))
         return out
 
-    def _rerank(self, situation: str, want: set, have: set, rank: Counter) -> None:
-        """Move the best pieces to the front, in the re-ranker's order."""
-        best = [i for i, _ in rank.most_common() if self.items[i]["id"] not in have]
-        near = [i for i in best if not want or want & self.items[i]["systems"]][:NEAR]
-        far = [i for i in best if not want & self.items[i]["systems"]][:FAR] if want else []
-        read = near + far
-        try:
-            score = self.reranker.scores(situation, [f"{self.items[i]['where']}\n{self.items[i]['text']}" for i in read])
-        except Exception as e:      # noqa: BLE001  the search must answer whatever happens here
-            print(f"re-ranker failed, first order kept: {type(e).__name__}: {e}", flush=True)
-            return
-        for r, (_, i) in enumerate(sorted(zip(score, read), key=lambda x: -x[0])):
-            rank[i] = 1 + len(read) - r      # above every first score, which stays below 1
+    def _ranked(self, scores: list, among) -> Counter:
+        """The two searches merged by rank, over the pieces of one source."""
+        rank: Counter = Counter()
+        for s in scores:
+            s = np.where(among, s, 0)
+            top = np.argsort(-s, kind="stable")[:DEEP]
+            for r, i in enumerate(top[s[top] > 0].tolist()):
+                rank[i] += 1 / (30 + r)
+        return rank
 
     def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
-             budget: int = 9000, per_file: int = 4) -> dict:
-        """{"exact": [...], "inside": [...], "outside": [...]}: whole passages, best first."""
+             budget: int = 9000, per_file: int = 4, records_budget: int = 5000) -> dict:
+        """{"exact": [...], "inside": [...], "outside": [...], "records": [...]}: whole passages, best first."""
         toks = lookup.words(situation)
-        rank = Counter()
-        for scores in [self._bm25(toks)] + ([self.vec.query(toks)] if self.vec else []):
-            order = sorted((i for i, s in enumerate(scores) if s > 0), key=lambda i: -scores[i])[:200]
-            for r, i in enumerate(order):
-                rank[i] += 1 / (30 + r)
+        scores = [self._bm25(toks)]
+        if self.vec is not None:
+            scores.append(self.vec @ embed.load().query(situation))
+        rank = self._ranked(scores, self.source == NOTES)
         for i in rank:
             if job and job in self.items[i]["jobs"]:
                 rank[i] *= 1.25
-        asked = {x.lower() for x in EXACT.findall(situation)}
         want = {s.lower() for s in systems if s}
-        if self.reranker:
-            self._rerank(situation, want, have, rank)
-        out = {"exact": [], "inside": [], "outside": []}
-        left = {"exact": budget // 4, "inside": budget // 2, "outside": budget // 4}
-        files, texts = Counter(), set()
-        hits = [i for i, p in enumerate(self.items) if asked & p["exact"]]
-        for kind, order in (("exact", sorted(hits, key=lambda i: -rank[i])), ("", [i for i, _ in rank.most_common()])):
-            for i in order:
-                p = self.items[i]
-                k = kind or ("inside" if not want or want & p["systems"] else "outside")
-                if p["id"] in have or p["id"] in texts or files[p["path"]] >= per_file or len(p["text"]) > left[k]:
-                    continue
-                left[k] -= len(p["text"]) + len(p["where"])
-                files[p["path"]] += 1
-                texts.add(p["id"])
-                out[k].append(p)
+        out = {"exact": [], "inside": [], "outside": [], "records": []}
+        left = {"exact": budget // 4, "inside": budget // 2, "outside": budget // 4, "records": records_budget}
+        files, used = Counter(), set()
+
+        def take(i: int, k: str) -> bool:
+            p = self.items[i]
+            size = len(p["text"]) + len(p["where"])
+            if p["id"] in have or p["id"] in used or files[p["path"]] >= per_file or size > left[k]:
+                return False
+            left[k] -= size
+            files[p["path"]] += 1
+            used.add(p["id"])
+            out[k].append(p)
+            return True
+
+        asked = {x.lower() for x in EXACT.findall(situation)}
+        hits = {i for x in asked for i in self.by_exact.get(x, ())}
+        # the record that is the ticket asked for, then notes, then records that only mention it
+        order = sorted(hits, key=lambda i: (self.items[i]["path"].rpartition("/")[2].lower() not in asked,
+                                            self.items[i]["source"] != NOTES, -rank[i], i))
+        for i in order:
+            take(i, "exact")
+        for i, _ in rank.most_common():
+            take(i, "inside" if not want or want & self.items[i]["systems"] else "outside")
+        lists = []
+        for s in sorted(set(self.source.tolist()) - {NOTES}):
+            best = self._ranked(scores, self.source == s).most_common()
+            if best:
+                lists.append((best[0][1], s, iter([i for i, _ in best])))
+        lists.sort(key=lambda x: (-x[0], x[1]))
+        while lists:                                      # one piece from each source in turn
+            lists = [x for x in lists if any(take(i, "records") for i in x[2])]
         return out
 
 
@@ -186,12 +220,18 @@ def show(found: dict, systems: list[str]) -> str:
     who = " or ".join(systems) or "any system"
     heads = {"exact": "Exact matches (ticket, address, PV or code line you named)",
              "inside": f"Closest in meaning, tagged {who}",
-             "outside": f"Closest in meaning, NOT tagged {who}: another system; check that it applies"}
+             "outside": f"Closest in meaning, NOT tagged {who}: another system; check that it applies",
+             "records": "From other sources (fault reports, tickets, documents): what was written at the time, not reviewed. "
+                        "Where one disagrees with a note, or you will act on it, check the source"}
     out = []
     for k, title in heads.items():
         if found[k]:
             out.append(f"## {title}")
             for p in found[k]:
+                if p["source"] != NOTES:
+                    about = ", ".join(x for x in (p["source"], p["date"], ",".join(sorted(p["systems"]))) if x)
+                    out.append(f"### [{p['id']}] {p['where']}\n({about})\n{p['text']}")
+                    continue
                 tags = ",".join(sorted(p["systems"])) + " | " + ",".join(sorted(p["jobs"])) + (" (set by a person)" if p["human"] else "")
                 out.append(f"### [{p['id']}] {p['where']}\n({p['path']}; {tags})\n{p['text']}")
     return "\n\n".join(out) or "Nothing found."

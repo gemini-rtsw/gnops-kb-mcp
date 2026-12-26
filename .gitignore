@@ -1,4 +1,4 @@
 /rpms/
 /gnops-kb-mcp.service
 __pycache__/
-/src/reranker/
+/src/embedder/

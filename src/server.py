@@ -46,6 +46,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, Response
 import lookup
 import notes
 import passages
+import records
 import start_task as tasks
 
 REFRESH_SECONDS = int(os.environ.get("REFRESH_SECONDS", "300"))
@@ -129,10 +130,14 @@ def reload() -> None:
 def reindex() -> None:
     """Rebuild the search when a note changed. Takes seconds, so never in the way of an answer."""
     global _index, _passages, _indexed
-    if SMALL and (now := notes.head()) != _indexed:
+    if SMALL and (now := f"{notes.head()} {records.stamp()}") != _indexed:
         index = lookup.Index()
-        _passages, _index, _indexed = passages.Passages(index.docs), index, now
-        _ready.set()
+        new = passages.Passages(index.docs)
+        if _passages is None:                 # first start: answer by words while the vectors are made
+            _passages, _index = new, index
+            _ready.set()
+        new.add_vectors()
+        _passages, _index, _indexed = new, index, now
 
 
 def _wait_ready() -> None:
@@ -313,7 +318,8 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
 
     situation: a few sentences on what is happening: what was reported, done, seen, and what comes next
     (error text, PVs, addresses and ticket keys as written). Returns whole passages: exact matches first,
-    then the closest in meaning for the tagged systems, then the closest from other systems, marked as such.
+    then the closest in meaning for the tagged systems, then the closest from other systems, marked as such,
+    then records from other sources (fault reports, tickets, documents) with their source and date.
     """
     _gate(ctx, core_key, "find", query=situation, system=system, job=job)
     _wait_ready()
