@@ -56,7 +56,7 @@ assert not [p for k in ("inside", "outside") for p in ids(f, k) if p.startswith(
 f = Q.find("book the van", ["alpha"], pages=0)
 assert not f["shared"] and "core/moving.md" in ids(f, "outside"), "ranked with the notes when the caller names them itself"
 
-# records: every source is a file with one shape; sources take turns, apart from the notes, with source and date
+# records: every source is a file with one shape; each with its own share of one room, apart from the notes, with source and date
 import json  # noqa: E402
 import records  # noqa: E402
 src = tmp / "sources"
@@ -69,7 +69,12 @@ before = P.find("the detector crate stopped", ["alpha"])
 P = passages.Passages(lookup.Index().docs)
 f = P.find("the detector crate stopped", ["alpha"])
 assert ids(f, "inside") == ids(before, "inside"), "60 fault records do not move the notes"
-assert {p["source"] for p in f["records"][:2]} == {"faults", "docs"}, "a small source gets its turn"
+assert {p["source"] for p in f["records"]} == {"faults", "docs"}, "a small source has a room of its own"
+chars = lambda f: sum(len(p["text"]) + len(p["where"]) for p in f["records"])  # noqa: E731
+w = passages.weights("faults=4, docs=0")
+g = P.find("the detector crate stopped", ["alpha"], sizes=w)
+assert w == {"faults": 4, "docs": 0} and {p["source"] for p in g["records"]} == {"faults"} and ids(g, "inside") == ids(f, "inside"), "the caller splits the room, the notes stay"
+assert chars(f) <= passages.ROOM and chars(g) <= passages.ROOM and P.find("crate", sizes={"faults": 0, "docs": 0})["records"], "one total; all zero is even"
 assert ids(P.find("what was FLT-123"), "exact")[0] == "faults/FLT-123", "a ticket key finds its record"
 shown = passages.show(f, ["alpha"])
 assert "(faults, 2020-01-02, alpha)" in shown and "not reviewed" in shown, shown
@@ -80,6 +85,36 @@ assert len(passages.show(f, [])) <= passages.LIMIT and len(f["outside"]) == 1 < 
 np = passages.np
 best, everyone, last = np.arange(500, 0, -1), np.ones(500, bool), np.arange(500) >= 499
 assert 499 not in P._ranked([best], everyone) and 499 in P._ranked([best], everyone, last), "499 better ones of other systems do not push it out"
+
+# a record that is already one piece is not cut again, however long; the same text without the mark is
+long = "\n\n".join(f"Step {i}: turn the zebrafish valve a quarter and read the gauge before you go on." for i in range(30))
+cutdir = Path(tempfile.mkdtemp())
+for name, extra in (("whole", {"cut": True}), ("plain", {})):
+    (cutdir / f"{name}.jsonl").write_text(json.dumps({"key": "V-1", "title": "Valve", "text": long, **extra}) + "\n")
+assert len(passages._record_items(cutdir / "whole.jsonl")) == 1 < len(passages._record_items(cutdir / "plain.jsonl"))
+
+# history: older text stays, is labelled, and the current text comes first; a record is marked from the note that corrects it
+def doc(path, body, status=""):
+    return {**next(d for d in lookup.Index().docs if d["path"].startswith("notes/alpha/")), "path": path, "title": path, "body": body, "meta": {"tags": "", "status": status}}
+
+
+docs = lookup.Index().docs + [
+    doc("notes/alpha/feed-old.md", "## Feed\n<!-- status: older; now=notes/alpha/feed.md; since=2026-12-02; why=the feed moved -->\nThe zebra feed runs on hostone.\n\nThe zebra log is kept a week."),
+    doc("notes/alpha/feed.md", "## Where it runs\nThe feed is a service on hosttwo.\n<!-- corrects: FLT-101; why=it was the fuse -->"),
+    doc("notes/alpha/guess.md", "The quagga valve sticks.\n\n<!-- status: uncertain; why=seen once -->\nThe quagga valve sticks when cold.")]
+P = passages.Passages(docs)
+f = P.find("zebra feed hostone", ["alpha"])
+got = ids(f, "inside")
+assert got.index("notes/alpha/feed.md") < got.index("notes/alpha/feed-old.md"), got
+shown = passages.show(f, ["alpha"])
+assert "OLDER, kept for the history" in shown and "Why: the feed moved" in shown and "status:" not in shown, shown
+assert "it was the fuse" in passages.show(P.find("FLT-101"), []), "the correcting note marks the ticket"
+marks = [p["mark"] and p["mark"]["status"] for p in P.items if p["path"] == "notes/alpha/guess.md"]
+assert marks == [None, "uncertain"], marks
+# saving: what an edit takes out is looked for in other files, marked text is not brought up again
+left = P.left_behind("notes/alpha/x.md", "x", "The quagga valve sticks when opened. It is a matter of the season.", "The quagga valve was replaced and works.", {"notes/alpha/x.md"})
+assert "notes/alpha/guess.md" in [p["path"] for p in left] and not any(p["mark"] for p in left), left
+P = passages.Passages(lookup.Index().docs)
 
 # vectors: a passage is found through words it does not hold, each text is embedded once; without the model words still work
 import embed  # noqa: E402

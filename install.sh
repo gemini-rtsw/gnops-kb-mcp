@@ -92,6 +92,15 @@ EOF
 )
 say "Settings in $ENV_FILE"
 
+# The small core searches an index that a new version builds first, minutes with other sources in data/sources.
+# Build it while the old container still answers.
+if [ "$mode" = small ] && [ -d "$DIR/data/notes" ]; then
+    say "Building the search index (the first time this can take a while)"
+    docker run --rm ${PLATFORM[@]+"${PLATFORM[@]}"} --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+        --env-file "$ENV_FILE" -v "$DIR/data:/data" "$IMAGE" python server.py --index ||
+        say "Not built ahead; the server builds it after the start and says in its answers what is missing"
+fi
+
 # 4. Container (replaced only now that the new image is here)
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 say "Starting container $NAME on localhost:$PORT"

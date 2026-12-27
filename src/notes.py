@@ -180,6 +180,28 @@ def stale(changes: list[dict]) -> list[str]:
         return errs
 
 
+_dates: dict[str, tuple[str, dict[str, str]]] = {}      # blob -> (newest day, {line: day it was written})
+
+
+def line_dates(path: str) -> tuple[str, dict[str, str]] | None:
+    """When each line of a note was last written, from git. None without history (a fresh or shallow copy)."""
+    try:
+        blob = version(path)
+        if blob not in _dates:
+            days, day = {}, ""
+            if _git("rev-list", "--count", "HEAD").strip() == "1":
+                return None                # a copy without history: its one commit says nothing about age
+            for ln in _git("blame", "--line-porcelain", "--", path).splitlines():
+                if ln.startswith("committer-time "):
+                    day = time.strftime("%Y-%m-%d", time.gmtime(int(ln[15:])))
+                elif ln.startswith("\t"):
+                    days[ln[1:].strip()] = max(day, days.get(ln[1:].strip(), ""))
+            _dates[blob] = (max(days.values(), default=""), days)
+        return _dates[blob]
+    except (RuntimeError, OSError, ValueError):
+        return None
+
+
 def _header(text: str) -> tuple[dict, str]:
     """Split a '---' header of 'key: value' lines from the body."""
     if not text.startswith("---\n"):

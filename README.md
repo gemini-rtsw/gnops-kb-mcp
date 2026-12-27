@@ -52,7 +52,8 @@ line per system, and asks for the rest:
 | MCP | What it does |
 |---|---|
 | `start_task(task)` | first call for a task: names the system it matched and the runners-up, gives that system's warnings in full, a procedure card if there is one (`kind: procedure` in the note's header), what to read before the first step, and the passages closest to the task. Says "No match" when the KB has nothing |
-| `find(situation, system, job, have)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then one passage of each of the two shared pages (`core/`) that fit best, then the closest in meaning for the systems named (rare words and vectors, merged), then the closest from other systems, marked as such, then other sources. `have` lists passage ids the session already holds |
+| `find(situation, system, job, have, sizes)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then one passage of each of the two shared pages (`core/`) that fit best, then the closest in meaning for the systems named (rare words and vectors, merged), then the closest from other systems, marked as such, then other sources. `have` lists passage ids the session already holds; `sizes` splits the room for the other sources, e.g. `faults=4,jira=1` |
+| `save_correction(passage, wrong, right, why, their_yes)` | when the person says something in the KB is wrong, the session asks "Can I save the correction?", and only their yes gets here. Proposes the current fact for review, with the old text kept under it, marked. `KB_ASK=off` turns the ask and the tool off |
 
 - **Turn on:** set `CORE_MODE=small` and restart. **Turn off:** `full`, restart.
   On a shared server the setting is in `/etc/sysconfig/gnops-kb-mcp`; with the
@@ -70,7 +71,21 @@ line per system, and asks for the rest:
 - **Other sources** (`src/records.py`): fault reports, tickets, documents. One file per
   source, `<name>.jsonl.gz`, one record per line with `key`, `title`, `text`, and
   optionally `systems` and `created`. A new source needs no code. They are searched
-  together with the notes but listed apart, sources taking turns, with source and date.
+  together with the notes but listed apart, with source and date. All of them share one
+  fixed room, so more data never makes an answer longer. `"cut": true` marks a record that is
+  one ready-made piece of a document (cut by a model, say); others are cut at headings and
+  paragraphs. `about.json` beside the files tells sessions what each source holds.
+- **History:** text that is no longer true stays, marked `<!-- status: older; now=...; why=... -->`
+  (or `uncertain`); a ticket or document is marked from the note that corrects it,
+  `<!-- corrects: KEY; text=...; why=... -->`. Search shows the current text first and labels the
+  old one. When a note is saved, the server lists pieces of other files that may still say
+  the old thing.
+- **After a start** the notes answer at once. On a new version the index of the other
+  sources is built first (minutes, then kept on disk); until then every answer says what was not searched,
+  and `/health` says `"search": "loading"`. To avoid the gap, build it while the old version still
+  serves: `python server.py --index` with the new image and the same `/data` (install.sh does).
+- **Confidence** (`src/confidence.py`, off, `KB_CONFIDENCE=on`): passages a person reported wrong
+  rank lower until they are corrected.
 - **Ready-made data** (`src/release.py`): the notes repo has a release, `kb-data`, with
   the vectors and the other sources. The server gets it at the first start and looks
   for newer files at every refresh, with the token that clones the notes. The notes
@@ -81,7 +96,8 @@ line per system, and asks for the rest:
   can read it.
 - **What it needs:** up to 0.7 GB of memory with the notes alone, 1.5 GB with 64,000
   passages. Embedding those without the release takes about half an hour, once, and
-  up to 2.3 GB; until it is done the search answers by words.
+  up to 2.3 GB; until it is done the search answers by words. 230,000 passages: about 2.3 GB
+  of memory, two hours of embedding, once.
 - **Tags** are guessed: the system from the folder and the names in the text, the
   job from its words. A person overrides them in a note's header,
   `tags: job=reboot; system=ted,ag`, or for one section with
@@ -135,6 +151,8 @@ docker run --rm --network host -v /tmp/kb:/data gnops-kb-mcp:dev   # local-only 
 python test_passages.py                                   # tags, exact lookup, routing, fallback
 KB_DATA=<dir with notes/> python check_start_task.py      # no warning is ever dropped
 python test_release.py                                     # the release download, no network
+python test_correction.py; python test_confidence.py      # what a correction does to a note; reports follow the words
+python test_start.py                                       # an answer given while sources still load says so
 python test_client.py http://localhost:8002/mcp            # --submit: also a real test proposal (test servers only)
 ./gemini-rtsw-ci/build_rpm.sh --profile lightweight --el 9
 ```

@@ -108,7 +108,7 @@ def job_of(task: str, kind: str) -> str:
 
 
 def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "",
-               system: str = "") -> tuple[str, dict]:
+               system: str = "", sizes: dict | None = None) -> tuple[str, dict]:
     """The text for the session, and a record for the usage log."""
     found = ix.search(task, 40)
     hits = found["hits"]
@@ -190,7 +190,7 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
     job = job_of(task, kind)
     pages = 0 if first else passages.PAGES                 # CORE.md's header named the shared pages: leave the room to the notes
     room = LIMIT - len(text) - 2500 - (passages.SHARED_BUDGET if pages else 0)
-    found_p = ps.find(task, [main, *close], job, budget=min(11000, max(5000, room)), pages=pages)
+    found_p = ps.find(task, [main, *close], job, budget=min(11000, max(5000, room)), pages=pages, sizes=sizes)
     names = [d["path"] for d in ix.docs if d["system"] == main and d["path"] not in used]
 
     def rest() -> str:
@@ -198,7 +198,8 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
         return ("\n\n" + passages.show(found_p, [main, *close])
                 + "\n\n## What to do next\nThese passages fit the situation as it is now. Each time the person reports something "
                 "new (a step done, an error, a different system) and before you say the job is finished, call find with what "
-                f"has happened so far in a few sentences, and have={','.join(ids)} so that you get only what is new."
+                f"has happened so far in a few sentences, and have={','.join(ids)} so that you get only what is new. "
+                "Set sizes in each call to what you look for then."
                 + f"\n\n## Whole files on {main} (get_note)\n" + ", ".join(names))
 
     passages.fit(found_p, lambda: len(text) + len(rest()))

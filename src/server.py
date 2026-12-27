@@ -32,6 +32,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import socket
 import threading
 import time
@@ -43,6 +44,8 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 
+import confidence
+import correction
 import lookup
 import notes
 import passages
@@ -118,6 +121,17 @@ _index: lookup.Index | None = None
 _passages: passages.Passages | None = None
 _indexed = ""      # the notes commit they were built from
 _ready = threading.Event()      # set once the first index is there; start_task and find wait for it
+_gap = ""          # what the search can't see yet, said with every answer; empty once everything is in
+
+
+def _missing(with_sources: bool) -> str:
+    """After a start the notes answer at once; the rest can take minutes on a new version. An answer in between must say so."""
+    if with_sources and records.files():
+        return ("**The server has just started: this search went by words only, the search by meaning is still loading.** "
+                "If you don't find it, ask again in a minute.\n\n")
+    names = ", ".join(p.name.split(".")[0] for p in records.files()) or "the other sources, if there are any"
+    return (f"**NOT EVERYTHING WAS SEARCHED. The server has just started, and these are still loading: {names}.** Only the team's notes "
+            "were searched. Tell the person so, don't conclude that something never happened or isn't known, and ask again in a few minutes.\n\n")
 
 
 def reload() -> None:
@@ -130,18 +144,29 @@ def reload() -> None:
 
 def reindex() -> None:
     """Rebuild the search when a note changed. Takes seconds, so never in the way of an answer."""
-    global _index, _passages, _indexed
+    global _index, _passages, _indexed, _gap
     if SMALL and _passages is not None:
         release.fetch()
     if SMALL and (now := f"{notes.head()} {records.stamp()}") != _indexed:
         index = lookup.Index()
-        new = passages.Passages(index.docs)
-        if _passages is None:                 # first start: answer by words while the vectors are made
+        whole = _passages is not None or passages.ready()
+        new = passages.Passages(index.docs, whole)
+        if _passages is None:                 # first start: answer by words while the vectors, and new sources, are indexed
+            _gap = _missing(whole)
             _passages, _index = new, index
             _ready.set()
             return reindex()                  # now with the release: ready-made vectors, other sources
         new.add_vectors()
         _passages, _index, _indexed = new, index, now
+        _gap = ""
+
+
+def index_only() -> None:
+    """Build the search of this version into KB_DATA and stop. Run it while the old version still serves: the new one then starts complete."""
+    release.fetch()
+    ps = passages.Passages(lookup.Index().docs)
+    ps.add_vectors()
+    print(f"search index ready: {len(ps.items)} passages, {len(records.files())} other sources", flush=True)
 
 
 def _wait_ready() -> None:
@@ -294,11 +319,17 @@ def get_briefing(ctx: Context, system: str, core_key: str = KEY) -> str:
     return _briefing(system) + notes.stamp(f"briefings/{system}.md")
 
 
+SIZES = Field("", description="how to split the room for the other sources: a weight from 0 to 4 for each, e.g. "
+                              "faults=4,jira=1. Raise the ones likely to hold the answer, 0 leaves one out; the total "
+                              "stays the same. Set it in each call to fit what you look for; empty: even")
+
+
 def start_task(ctx: Context, task: str, core_key: str = KEY,
                kind: str = Field("", description="tr (planned change or day work), recovery, fault or code; "
                                                  "empty: worked out from the text"),
                system: str = Field("", description="a system from the core's list, when you know it or the "
-                                                   "match was wrong")) -> str:
+                                                   "match was wrong"),
+               sizes: str = SIZES) -> str:
     """Start here for every task: what the team knows about this ticket, symptom or planned job.
 
     Pass the user's words plus any ticket key, host, PV, IOC or error text. Returns the
@@ -309,15 +340,16 @@ def start_task(ctx: Context, task: str, core_key: str = KEY,
     if not _valid(core_key):
         _gate(ctx, core_key, "start_task", task=task)     # logs the refusal and raises
     _wait_ready()
-    text, rec = tasks.start_task(_index, _passages, task, kind.strip().lower(), system)
-    _log(ctx, "start_task", task=task, **rec)
-    return text
+    text, rec = tasks.start_task(_index, _passages, task, kind.strip().lower(), system, passages.weights(sizes))
+    _log(ctx, "start_task", task=task, sizes=sizes, **rec)
+    return _gap + text + (correction.ASK if correction.ON else "")
 
 
 def find(ctx: Context, situation: str, core_key: str = KEY,
          system: str = Field("", description="tag filter: one or more systems, comma separated, e.g. ted or ted,ag"),
          job: str = Field("", description="tag to favour: " + ", ".join(passages.JOBS)),
-         have: str = Field("", description="ids of passages you already have, comma separated")) -> str:
+         have: str = Field("", description="ids of passages you already have, comma separated"),
+         sizes: str = SIZES) -> str:
     """What the team knows that fits the situation now. Use it all through a job, not only at the start.
 
     situation: a few sentences on what is happening: what was reported, done, seen, and what comes next
@@ -326,19 +358,19 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
     get_note before the step it covers), then the closest in meaning for the tagged systems, then the closest from other systems, marked as such,
     then records from other sources (fault reports, tickets, documents) with their source and date.
     """
-    _gate(ctx, core_key, "find", query=situation, system=system, job=job)
+    _gate(ctx, core_key, "find", query=situation, system=system, job=job, sizes=sizes)
     _wait_ready()
     ids = {x.strip() for x in have.split(",") if x.strip()}
     systems = [x.strip().lower() for x in system.split(",") if x.strip()]
     unknown = [x for x in systems if x not in _passages.names]
     systems = [x for x in systems if x in _passages.names]
-    got = _passages.find(situation, systems, job.strip().lower(), ids)
+    got = _passages.find(situation, systems, job.strip().lower(), ids, sizes=passages.weights(sizes))
     missing = _index.search(situation, 1)
     head = f"No briefing for {', '.join(unknown)}; that filter was ignored.\n\n" if unknown else ""
     if missing["unknown_words"]:
         head += f"In no note: {', '.join(missing['unknown_words'][:10])}.\n\n"
     passages.fit(got, lambda: len(head) + len(passages.show(got, systems)))
-    return head + passages.show(got, systems)
+    return _gap + head + passages.show(got, systems) + (correction.ASK if correction.ON else "")
 
 
 def search_notes(ctx: Context, query: str, core_key: str = KEY, limit: int = 10) -> list[dict]:
@@ -351,13 +383,60 @@ def search_notes(ctx: Context, query: str, core_key: str = KEY, limit: int = 10)
     return notes.search(query, max(1, min(limit, 50)))
 
 
+async def save_correction(ctx: Context, passage: str = Field(description="id of the passage that is wrong, as find or start_task showed it"),
+                          wrong: str = Field(description="the wrong words, copied exactly from the passage (one sentence or bullet)"),
+                          right: str = Field(description="what holds instead, complete and readable on its own, with the names, values, date and how it is known"),
+                          why: str = Field(description="one line: why the old text is wrong or since when it is out of date"),
+                          their_yes: str = Field(description="the person's own words saying yes to your question \"Can I save the correction?\". "
+                                                 "Not the correction itself, and not an ok to something else. No such words: don't call this tool, ask"),
+                          author: str = Field(description="name of the person whose session this is; empty if you don't know it"),
+                          core_key: str = KEY) -> dict:
+    """Save one correction of something the KB says, after the person's yes. Never on your own: a person decides what goes in.
+
+    When the person tells you that something in the KB is wrong or out of date, ask them "Can I save the correction?" and say in one
+    line what you would save. Only when they have said yes to that, call this. It proposes the change for review: the current fact goes in,
+    the old text stays with a mark. For anything larger than one corrected fact use submit_notes.
+    """
+    _gate(ctx, core_key, "save_correction", passage=passage)
+    _wait_ready()
+    if not their_yes.strip() or correction.NO.match(their_yes):
+        raise ToolError("not saved: there is no yes from the person. Ask \"Can I save the correction?\" and wait for the answer. If they said no, leave it.")
+    p = correction.piece(_passages, passage)
+    if p is None:
+        raise ToolError(f"not saved: no passage {passage!r}; use the id in brackets that find or start_task showed")
+    if p["source"] == passages.NOTES:
+        path, text = p["path"], correction.in_note(notes.read(p["path"]) or "", p["path"], wrong, right, why)
+        if text is None:
+            raise ToolError(f"not saved: these words are not in {p['path']}; copy them exactly from the passage")
+    else:
+        system = next((s for s in sorted(p["systems"]) if s in _passages.names), "") or "gnops-kb"
+        path, key = f"notes/{system}/corrections.md", p["path"].rpartition("/")[2]
+        if not confidence.holding(wrong, [p["text"]]):
+            raise ToolError("not saved: these words are not in that passage; copy them exactly")
+        text = correction.page(notes.read(path), system, key, p["where"], wrong, right, why)
+    items = [{"path": path, "content": text, "base": ""}]
+    bare = p["source"] == passages.NOTES and not (notes.read(path) or "").startswith("---\n")     # an old note without a header: not this person's job
+    if errs := [e for e in notes.check(items) if not (bare and "start with a header block" in e)]:
+        raise ToolError("not saved:\n" + "\n".join(errs[:10]))
+    try:
+        got = await asyncio.to_thread(notes.submit, f"Correction: {p['where'][:80]}", f"{right}\n\nWhy: {why}", author or "not named", items)
+    except (RuntimeError, ValueError) as e:
+        raise ToolError(f"not saved, nothing was changed: {e}")
+    if confidence.ON:
+        by = ((ctx.headers or {}).get("mcp-session-id") or got.get("branch", ""))[:40]
+        await asyncio.to_thread(confidence.add, p["path"], wrong, "wrong", hashlib.sha256(by.encode()).hexdigest()[:12])
+    return {**got, "file": path, "tell the person": "saved as a proposal; it is reviewed before anyone else sees it"}
+
+
 def set_mode() -> None:
     """Pick full or small, and register the search tools that go with it."""
     global SMALL
     SMALL = notes.small()
     if notes.CORE_MODE == "small" and not SMALL:
         print("CORE_MODE=small, but the notes have no CORE.md: serving the full core", flush=True)
-    for tool in (start_task, find) if SMALL else (search_notes,):
+    for tool in (start_task, find, *([save_correction] if correction.ON else [])) if SMALL else (search_notes,):
+        if tool in (start_task, find) and (about := records.about()):
+            tool.__doc__ += f"\n    The other sources, for sizes:\n{about}\n"
         mcp.tool()(tool)
 
 
@@ -390,11 +469,34 @@ class Change(BaseModel):
                                       "get_briefing showed when you read it; empty for a new file")
 
 
+def _others(items: list[dict], checked: dict[str, str]) -> list[str]:
+    """Pieces of files outside this proposal that may still say what it changes, until each has an answer."""
+    if not SMALL:
+        return []
+    _wait_ready()                             # never save unchecked because the server has just started
+    ps = _passages
+    skip, found = {c["path"] for c in items}, {}
+    for c in items:
+        if c["path"].startswith(("notes/", "briefings/")):
+            title = re.search(r"^title:\s*(.+)$", c["content"], re.M)
+            for p in ps.left_behind(c["path"], title[1] if title else c["path"], notes.read(c["path"]) or "", c["content"], skip):
+                found.setdefault(p["id"], p)
+    marked = [i for i, a in checked.items() if i in found and a.strip().lower() in ("older", "uncertain")]
+    if marked:
+        return [f"[{i}] you call it {checked[i]}, but {found[i]['path']} is not in this proposal: add the file with the mark" for i in marked]
+    left = [p for i, p in found.items() if checked.get(i, "").strip().lower() not in ("both true", "unrelated")]
+    return left and ["These pieces of other files may still say what you changed. Read each one. If it no longer holds, keep it and mark it "
+                     "older (or uncertain) in this proposal; otherwise call again with checked={id: 'both true' or 'unrelated'}."] + [
+        f"[{p['id']}] {p['path']} ({p['date'] or 'no date'}): {' '.join(p['text'].split())[:300]}" for p in left[:20]]
+
+
 @mcp.tool()
 async def submit_notes(ctx: Context, title: str, summary: str, author: str, changes: list[Change],
                        core_key: str = KEY,
                        proposal: str = Field("", description="empty for a new proposal; to add files "
-                                             "to one you already made, the branch it returned")) -> dict:
+                                             "to one you already made, the branch it returned"),
+                       checked: dict[str, str] = Field(default_factory=dict, description="your answer for each piece a first "
+                                                       "call listed: {id: 'older' | 'uncertain' | 'both true' | 'unrelated'}")) -> dict:
     """Propose new or updated notes. They become a pull request for review; nothing is published directly.
 
     Follow DISTILL.md (get_note("DISTILL.md")). Write for a new session that has to work
@@ -419,6 +521,14 @@ async def submit_notes(ctx: Context, title: str, summary: str, author: str, chan
     people (DISTILL.md, "What never goes in"). Passwords, tokens, keys, email addresses and
     phone numbers are rejected.
 
+    Keep history. Text that was true at its time, or was believed and turned out wrong, explains why
+    something was done: don't delete it, mark it, and write the current fact beside it. Above a paragraph,
+    right under a heading (whole section), or as status: in the file header (whole file):
+    <!-- status: older; now=notes/x/y.md; since=2026-12-02; why=one line --> or <!-- status: uncertain; why=... -->
+    A ticket that is wrong is marked from the note that corrects it: <!-- corrects: ABC-123; why=... -->
+    A first call may come back with pieces of other files that may still say what you changed. Mark those
+    in the same proposal, then call again with checked.
+
     Large sets: each call takes at most 20 files of up to 64 KB; keep a call to roughly
     100 KB so it fits in one reply. Submit the first batch, then send the rest in further
     calls with proposal set to the branch the first call returned: they are added to the
@@ -428,7 +538,7 @@ async def submit_notes(ctx: Context, title: str, summary: str, author: str, chan
     items = [c.model_dump() for c in changes]
     errs = notes.check(items)
     if not errs:
-        errs = await asyncio.to_thread(notes.stale, items)
+        errs = await asyncio.to_thread(notes.stale, items) or await asyncio.to_thread(_others, items, checked)
     if errs:
         raise ToolError("not submitted:\n" + "\n".join(errs[:30]))
     try:
@@ -481,7 +591,7 @@ async def usage(request: Request) -> Response:
 
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request: Request) -> Response:
-    return JSONResponse({"ok": True, "briefings": [b["system"] for b in notes.briefings()]})
+    return JSONResponse({"ok": True, "search": "loading" if _gap or SMALL and not _ready.is_set() else "ready", "briefings": [b["system"] for b in notes.briefings()]})
 
 
 def refresher() -> None:
@@ -505,11 +615,15 @@ def refresher() -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--http", action="store_true", help="serve Streamable HTTP instead of stdio")
+    parser.add_argument("--index", action="store_true", help="only build the search index into KB_DATA, beside a running server, and stop")
     parser.add_argument("--host", default=os.environ.get("MCP_HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("MCP_PORT", "8002")))
     args = parser.parse_args()
 
     notes.init()
+    if args.index:
+        index_only()
+        raise SystemExit
     notes.refresh()
     set_mode()
     reload()

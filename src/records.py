@@ -4,7 +4,9 @@ Every source has the same shape, so a new one is a new file and no code. <name>.
 record per line, from the notes repo's release (release.py) or put by hand in KB_SOURCES ($KB_DATA/sources).
 The file's name is the source's name:
   {"key": "ABC-123", "title": "...", "text": "...", "systems": ["ted"], "created": "2026-01-31"}
-key, title and text are needed. Records are not reviewed notes: find() lists them apart, with source and date.
+key, title and text are needed. "cut": true says the record is one piece, already cut (by a model, say), and
+is taken as it is; the pieces of a document share its key. Records are not reviewed notes: find() lists them
+apart, with source and date.
 Clean out secrets and personal details before a file goes in: every session can read what is here.
 """
 
@@ -25,18 +27,29 @@ def files() -> list[Path]:
     return [by_name[k] for k in sorted(by_name)]
 
 
+def about() -> str:
+    """What each source holds, a line per source, for the tools' descriptions: {"<name>": "<text>"} in about.json
+    beside the files. Without it the names alone."""
+    try:
+        text = json.loads((Path(DIR) / "about.json").read_text())
+    except (OSError, ValueError):
+        text = {}
+    return "\n".join(f"      {n}: {text.get(n, '')}".rstrip(": ") for n in (p.name.split(".")[0] for p in files()))
+
+
 def stamp() -> str:
     """Changes when a source file does."""
     return "|".join(f"{p.name}:{p.stat().st_mtime_ns}:{p.stat().st_size}" for p in files())
 
 
-def load():
-    for p in files():
+def load(paths: list[Path] | None = None):
+    for p in files() if paths is None else paths:
         with (gzip.open if p.suffix == ".gz" else open)(p, "rt", encoding="utf-8", errors="replace") as f:
             for n, line in enumerate(f, 1):
                 try:
                     r = json.loads(line)
                     yield {"source": p.name.split(".")[0], "key": str(r["key"]), "title": str(r["title"]), "text": str(r["text"]),
-                           "systems": {s.lower() for s in r.get("systems") or []}, "date": str(r.get("created") or "")[:10]}
+                           "systems": {s.lower() for s in r.get("systems") or []}, "date": str(r.get("created") or "")[:10],
+                           "cut": bool(r.get("cut"))}
                 except (ValueError, KeyError, TypeError) as e:
                     print(f"{p.name}:{n} skipped: {type(e).__name__}: {e}", flush=True)

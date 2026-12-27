@@ -19,5 +19,7 @@ GITHUB_TOKEN=
 # full: every session reads the whole core first (about 45k tokens). small: a short core
 # (CORE.md in the notes repo), then start_task and find bring what the task needs.
 CORE_MODE=full
+# With the small core, sessions ask "Can I save the correction?" when the person corrects something. off: they don't.
+KB_ASK=on
 # How often to pick up merged changes, in seconds.
 REFRESH_SECONDS=300
