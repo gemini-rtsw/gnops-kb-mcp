@@ -2,7 +2,8 @@
 
   KB_DATA=<dir with notes/ and release/> python src/build_vectors.py
 Embeds the passages of the notes and of every source in release/ that the vectors file there lacks, drops those no
-longer used, and writes the file back.
+longer used, and writes the file back. The file there is checked first; a bad one stops this with an error, so
+that it is not mixed with good vectors and published.
 """
 
 import time
@@ -13,6 +14,7 @@ import passages
 import release
 
 start = time.time()
+embed.STRICT, embed.SAMPLE = True, 200
 model = embed.load()
 if model is None:
     raise SystemExit("no embedding model: set EMBED_DIR")
