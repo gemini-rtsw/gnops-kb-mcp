@@ -50,6 +50,10 @@ MAX_BYTES = 64 * 1024
 PART_CHARS = int(os.environ.get("CORE_PART_CHARS", "25000"))
 # Above this the core carries briefing summaries instead of full briefings (~50k tokens).
 MAX_CORE = int(os.environ.get("CORE_MAX_CHARS", "200000"))
+# full (default): the core as it always was. small: the core is the notes repo's CORE.md plus one
+# line per system, and start_task and find bring the rest. Needs a restart; without a CORE.md the
+# server stays on full. Going back is this one setting.
+CORE_MODE = os.environ.get("CORE_MODE", "full").strip().lower()
 PATH_OK = re.compile(r"^(core/[a-z0-9][a-z0-9_-]*\.md|briefings/[a-z0-9][a-z0-9_-]*\.md|notes/[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_.-]*\.md)$")
 
 # Rejected outright in proposals; the review is the second check.
@@ -114,6 +118,11 @@ def refresh() -> None:
         _git("reset", "-q", "--hard", f"origin/{BRANCH}")
 
 
+def head() -> str:
+    """The commit being served."""
+    return _git("rev-parse", "HEAD").strip()
+
+
 def read(path: str) -> str | None:
     p = (REPO / path).resolve()
     if REPO.resolve() not in p.parents or not p.is_file():
@@ -169,6 +178,28 @@ def stale(changes: list[dict]) -> list[str]:
                             f"{cur}); read it again, merge your changes into the latest text and resubmit "
                             f"with the new base")
         return errs
+
+
+_dates: dict[str, tuple[str, dict[str, str]]] = {}      # blob -> (newest day, {line: day it was written})
+
+
+def line_dates(path: str) -> tuple[str, dict[str, str]] | None:
+    """When each line of a note was last written, from git. None without history (a fresh or shallow copy)."""
+    try:
+        blob = version(path)
+        if blob not in _dates:
+            days, day = {}, ""
+            if _git("rev-list", "--count", "HEAD").strip() == "1":
+                return None                # a copy without history: its one commit says nothing about age
+            for ln in _git("blame", "--line-porcelain", "--", path).splitlines():
+                if ln.startswith("committer-time "):
+                    day = time.strftime("%Y-%m-%d", time.gmtime(int(ln[15:])))
+                elif ln.startswith("\t"):
+                    days[ln[1:].strip()] = max(day, days.get(ln[1:].strip(), ""))
+            _dates[blob] = (max(days.values(), default=""), days)
+        return _dates[blob]
+    except (RuntimeError, OSError, ValueError):
+        return None
 
 
 def _header(text: str) -> tuple[dict, str]:
@@ -277,11 +308,30 @@ def _summary(body: str) -> str:
     return "".join(secs[:n]).strip() + (f"\n\nMore sections (get_briefing): {', '.join(heads)}" if heads else "")
 
 
+def small_core() -> list[str]:
+    """CORE.md, without its header, and a one-line map of the systems."""
+    _, core = _header(read("CORE.md") or "")
+    rows = []
+    for b in briefings():
+        about = b["description"]
+        if len(about) > 110:
+            about = about[:110].rsplit(" ", 1)[0].rstrip(" ,;-(") + " ..."
+        rows.append(f"- {b['system']}: {about}")
+    return [core.strip(), "# Systems with a briefing (start_task or get_briefing)\n\n" + "\n".join(rows)]
+
+
+def small() -> bool:
+    """Whether to serve the small core: asked for, and the notes have one."""
+    return CORE_MODE == "small" and bool(read("CORE.md"))
+
+
 def core_sections() -> list[str]:
     """The core, in reading order: lookup rules, working agreement, general knowledge, briefings, index.
 
     Briefings go in full while the whole core fits CORE_MAX_CHARS, else as summaries.
     """
+    if small():
+        return small_core()
     secs = [LOOKUP.strip()]
     team = read("TEAM.md")
     if team:

@@ -13,7 +13,8 @@
 #     Contents + Pull requests read/write), asked for below and stored in the env file
 #
 # Overrides (environment): GNOPS_KB_IMAGE, GNOPS_KB_PORT (8002), GNOPS_KB_DIR (~/.gnops-kb),
-# GNOPS_KB_NAME (container, gnops-kb-mcp), GITHUB_TOKEN (skips the prompt).
+# GNOPS_KB_NAME (container, gnops-kb-mcp), GITHUB_TOKEN (skips the prompt), CORE_MODE, and to try
+# a branch: GNOPS_KB_IMAGE as built on this machine, NOTES_BRANCH.
 # Written for bash 3.2 (macOS).
 set -euo pipefail
 
@@ -24,6 +25,8 @@ NAME="${GNOPS_KB_NAME:-gnops-kb-mcp}"
 ENV_FILE="$DIR/gnops-kb.env"
 URL="http://localhost:$PORT/mcp"
 
+PLATFORM=(--platform linux/amd64)
+
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -33,7 +36,10 @@ docker info >/dev/null 2>&1 || die "Docker is not running, or this user can't us
 
 # 2. Image (private on GHCR)
 say "Pulling $IMAGE"
-if ! docker pull --platform linux/amd64 "$IMAGE" >/dev/null; then
+if [ -n "${GNOPS_KB_IMAGE:-}" ] && docker image inspect "$IMAGE" >/dev/null 2>&1; then
+    say "Using the local image $IMAGE"       # built here, e.g. to try a branch
+    PLATFORM=()
+elif ! docker pull --platform linux/amd64 "$IMAGE" >/dev/null; then
     die "Could not pull $IMAGE. Log in to GHCR with a classic token that has read:packages:
        docker login ghcr.io
    then re-run this installer."
@@ -45,6 +51,9 @@ chmod 700 "$DIR"
 chmod 777 "$DIR/data"     # the container runs as nobody and keeps the notes checkout here
 token=""
 [ -f "$ENV_FILE" ] && token="$(sed -n 's/^GITHUB_TOKEN=//p' "$ENV_FILE")"
+mode="${CORE_MODE:-}"        # full (default) or small, see README; kept across re-runs
+[ -z "$mode" ] && [ -f "$ENV_FILE" ] && mode="$(sed -n 's/^CORE_MODE=//p' "$ENV_FILE")"
+mode="${mode:-full}"
 [ -n "${GITHUB_TOKEN:-}" ] && token="$GITHUB_TOKEN"
 if [ -z "$token" ]; then
     [ -r /dev/tty ] || die "No terminal to ask for the token; set GITHUB_TOKEN and re-run."
@@ -75,17 +84,27 @@ fi
     umask 077
     cat > "$ENV_FILE" <<EOF
 NOTES_REMOTE=https://github.com/gemini-rtsw/gnops-kb-notes.git
-NOTES_BRANCH=main
+NOTES_BRANCH=${NOTES_BRANCH:-main}
 GITHUB_TOKEN=$token
 REFRESH_SECONDS=300
+CORE_MODE=$mode
 EOF
 )
 say "Settings in $ENV_FILE"
 
+# The small core searches an index that a new version builds first, minutes with other sources in data/sources.
+# Build it while the old container still answers.
+if [ "$mode" = small ] && [ -d "$DIR/data/notes" ]; then
+    say "Building the search index (the first time this can take a while)"
+    docker run --rm ${PLATFORM[@]+"${PLATFORM[@]}"} --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+        --env-file "$ENV_FILE" -v "$DIR/data:/data" "$IMAGE" python server.py --index ||
+        say "Not built ahead; the server builds it after the start and says in its answers what is missing"
+fi
+
 # 4. Container (replaced only now that the new image is here)
 docker rm -f "$NAME" >/dev/null 2>&1 || true
 say "Starting container $NAME on localhost:$PORT"
-docker run -d --name "$NAME" --restart unless-stopped --platform linux/amd64 \
+docker run -d --name "$NAME" --restart unless-stopped ${PLATFORM[@]+"${PLATFORM[@]}"} \
     -p "127.0.0.1:$PORT:8002" \
     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
     --env-file "$ENV_FILE" -v "$DIR/data:/data" \

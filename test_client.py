@@ -51,7 +51,8 @@ async def main(url: str, submit: bool):
             head = (init.instructions or "")[:4000]
             assert "Design rule:" in head, "design reminder missing from the first 4000 chars of instructions"
             print(f"design reminder: ok ({len(init.instructions or '')} chars of instructions)")
-            print("tools:  ", [t.name for t in (await s.list_tools()).tools])
+            tools = [t.name for t in (await s.list_tools()).tools]
+            print("tools:  ", tools)
             print("prompts:", [p.name for p in (await s.list_prompts()).prompts])
             await call(s, "list_briefings", {})                       # refused: no key
             await call(s, "list_briefings", {"core_key": "0000-0000"})  # refused: wrong key
@@ -68,8 +69,13 @@ async def main(url: str, submit: bool):
             k = {"core_key": "-".join(frags)}
             print("  core_key:", k["core_key"])
             await call(s, "list_briefings", k)
-            await call(s, "search_notes", {"query": "co-authored", **k})
-            await call(s, "search_notes", {"query": "epics-base pin el8", **k})
+            if "find" in tools:                                       # CORE_MODE=small
+                await call(s, "start_task", {"task": "epics-base pin el8", **k})
+                await call(s, "find", {"situation": "epics-base pin el8", **k})
+                await call(s, "find", {"situation": "epics-base pin el8"})  # refused: no key
+            else:
+                await call(s, "search_notes", {"query": "co-authored", **k})
+                await call(s, "search_notes", {"query": "epics-base pin el8", **k})
             await call(s, "list_notes", {"system": "vme-iocs", **k})
             await call(s, "get_note", {"path": "TEAM.md", **k})
             if submit:
