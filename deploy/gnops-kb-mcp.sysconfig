@@ -27,6 +27,9 @@ KB_FOLLOW=on
 # Characters of passages in a first search and in each follow-up, with KB_FOLLOW on.
 KB_FIRST=8000
 KB_MORE=5500
+# Room by match: a category that matches the situation badly gives room to those that match it well.
+# on (strength 8), a number, or off: the sizes a session chose stand exactly as given.
+KB_MATCH=on
 # on: passages a person reported wrong rank lower until they are corrected.
 KB_CONFIDENCE=off
 # How often to pick up merged changes, in seconds.

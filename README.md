@@ -89,6 +89,11 @@ line per system, and asks for the rest:
   the session writes it from what it has just read and passes `step` 1, then 2, each 5,500
   characters. A session is told, not forced: `usage.jsonl` has the `step` of every `find`. Off: every search is one
   full answer of up to 22,000 characters and nothing is asked for.
+- **Room by match** (`find` in `src/passages.py`, on, `KB_MATCH=off`): the weight the session gave
+  a category is multiplied by (the category's best match / the best match of any category) ** 8,
+  the mean of the word search and the vectors. A category that matches the situation badly gives
+  room to those that match it well. One rule for every category; a weight of 0 still leaves a
+  category out. Off: the session's weights stand exactly as given.
 - **Confidence** (`src/confidence.py`, off, `KB_CONFIDENCE=on`): passages a person reported wrong
   rank lower until they are corrected.
 - **Settings of the search**, all environment variables of the container, read at start. Each
@@ -99,6 +104,7 @@ line per system, and asks for the rest:
   | `KB_FOLLOW` | `on` (2) | follow-up searches asked for after each first search; `off`: none |
   | `KB_FIRST` | 8000 | characters of passages in a first search, with follow-ups on |
   | `KB_MORE` | 5500 | characters of passages in each follow-up |
+  | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
   | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
   | `KB_ASK` | `on` | sessions ask "Can I save the correction?"; `off` also removes `save_correction` |
 
