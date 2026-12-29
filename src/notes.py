@@ -54,6 +54,14 @@ MAX_CORE = int(os.environ.get("CORE_MAX_CHARS", "200000"))
 # line per system, and start_task and find bring the rest. Needs a restart; without a CORE.md the
 # server stays on full. Going back is this one setting.
 CORE_MODE = os.environ.get("CORE_MODE", "full").strip().lower()
+
+
+def number(name: str, default: float) -> float:
+    """A setting that is a number and a switch in one: off is 0, on or not set is the default, else the number given."""
+    text = os.environ.get(name, "").strip().lower()
+    return 0 if text == "off" else default if text in ("", "on") else float(text)
+
+
 PATH_OK = re.compile(r"^(core/[a-z0-9][a-z0-9_-]*\.md|briefings/[a-z0-9][a-z0-9_-]*\.md|notes/[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_.-]*\.md)$")
 
 # Rejected outright in proposals; the review is the second check.
@@ -408,6 +416,18 @@ def search(query: str, limit: int) -> list[dict]:
     return hits[:limit]
 
 
+def private(text: str) -> list[tuple[int, str]]:
+    """What must never be stored: (line, what it looks like and what to do) for secrets and personal data."""
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        out += [(n, f"a {what}; say where it is stored instead") for rx, what in SECRETS if rx.search(line)]
+        for rx, what, fix in PERSONAL:
+            m = rx.search(line)
+            if m and not (what == "an email address" and NOT_ADDRESS.search(line[:m.start()])):
+                out.append((n, f"{what}; {fix} (DISTILL.md, \"What never goes in\")"))
+    return out
+
+
 def check(changes: list[dict]) -> list[str]:
     """Problems that block a proposal: bad paths, oversize files, secrets, personal data."""
     errs = []
@@ -419,20 +439,15 @@ def check(changes: list[dict]) -> list[str]:
             errs.append(f"{path}: must be core/<name>.md, briefings/<system>.md or notes/<system>/<name>.md (lowercase)")
         if STAMP in content:
             errs.append(f"{path}: remove the \"{STAMP}...\" line; pass the version as base instead")
+        if re.search(r"(?m)^\[scratch pad\] ", content):
+            errs.append(f"{path}: remove the \"[scratch pad]\" line; it is a notice for you, not part of the note")
         meta, _ = _header(content)
         if PATH_OK.match(path) and not (meta.get("title") and meta.get("description")):
             errs.append(f"{path}: start with a header block: ---, title: <name>, description: <one line "
                         "saying what this file answers, so a session can find it from the index>, ---")
         if len(content.encode()) > MAX_BYTES:
             errs.append(f"{path}: over {MAX_BYTES // 1024} KB")
-        for n, line in enumerate(content.splitlines(), 1):
-            for rx, what in SECRETS:
-                if rx.search(line):
-                    errs.append(f"{path}:{n}: looks like a {what}; say where it is stored instead")
-            for rx, what, fix in PERSONAL:
-                m = rx.search(line)
-                if m and not (what == "an email address" and NOT_ADDRESS.search(line[:m.start()])):
-                    errs.append(f"{path}:{n}: looks like {what}; {fix} (DISTILL.md, \"What never goes in\")")
+        errs += [f"{path}:{n}: looks like {what}" for n, what in private(content)]
     return errs
 
 
@@ -495,6 +510,27 @@ def submit(title: str, summary: str, author: str, changes: list[dict], proposal:
             return {"status": "added", "branch": branch, "files": len(changes),
                     "pull_request": pr or f"open one for branch {branch}"}
     return {"status": "proposed", "branch": branch, "pull_request": _open_pr(branch, title, msg)}
+
+
+def proposal_state(branch: str) -> str:
+    """open, merged or closed (without a merge)."""
+    m = re.search(r"github\.com[:/]([^/]+)/([^/]+?)(\.git)?$", REMOTE)
+    if TOKEN and m:                       # ask GitHub: a squashed merge leaves no trace of the branch in git
+        r = httpx.get(f"https://api.github.com/repos/{m[1]}/{m[2]}/pulls", timeout=30, params={"head": f"{m[1]}:{branch}", "state": "all"},
+                      headers={"Authorization": f"Bearer {TOKEN}", "Accept": "application/vnd.github+json"})
+        r.raise_for_status()
+        prs = r.json()
+        return ("merged" if any(p["merged_at"] for p in prs) else "open" if not prs or any(p["state"] == "open" for p in prs) else "closed")
+    with _lock:
+        try:
+            _git("rev-parse", "--verify", "-q", f"refs/heads/{branch}")
+        except RuntimeError:
+            return "closed"
+        try:
+            _git("merge-base", "--is-ancestor", f"refs/heads/{branch}", f"origin/{BRANCH}" if REMOTE else BRANCH)
+            return "merged"
+        except RuntimeError:
+            return "open"
 
 
 def _find_pr(branch: str) -> str:

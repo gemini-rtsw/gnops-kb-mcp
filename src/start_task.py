@@ -16,6 +16,12 @@ import notes
 import passages
 
 LIMIT = passages.LIMIT
+# Searching in steps: a small first search, then follow-ups the session writes after reading the answer before.
+# Measured 2026-12-28 on 186 recorded questions: 8000 + 2 x 5500 shows the answer more often than one search of 19000.
+FOLLOW = int(notes.number("KB_FOLLOW", 2))       # follow-ups a session is told to make after each first search. off: none,
+#                                                  and every search is one full answer, as before
+FIRST = int(notes.number("KB_FIRST", 8000))      # characters of passages in a first search (start_task, or find with step 0)
+MORE = int(notes.number("KB_MORE", 5500))        # ... and in each follow-up
 CLOSE = 0.6          # a runner-up this near the best system counts as "could be this one"
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d{2,6})\b", re.I)
 
@@ -91,6 +97,25 @@ def rank_systems(ps: passages.Passages, task: str) -> list[dict]:
 
 
 JOB_OF = {"tr": "tr", "recovery": "reboot", "fault": "fault", "code": "build"}
+
+
+def room(step: int = 0, full: int = passages.ROOM) -> int:
+    """Characters of passages for this step of a search. Follow-ups off: the full answer."""
+    return full if not FOLLOW else MORE if step > 0 else FIRST
+
+
+def again(step: int, ids) -> str:
+    """The end of a search answer: the follow-up to make now, or that the follow-ups are done. The same for every category."""
+    if not FOLLOW:
+        return ""
+    if step >= FOLLOW:
+        return ("\n\n## Follow-ups done\nAnswer or act from all you have read. When the person reports something new, or the "
+                "question changes, call find again with step=0, and make its follow-ups.")
+    return (f"\n\n## Search again now: follow-up {step + 1} of {FOLLOW}, required\nBefore you answer or act, call find with "
+            f"step={step + 1} and have={','.join(ids)}. Write the situation anew from what you have just read: go after what "
+            "is still missing, unclear or unconfirmed, with the names, error text and ticket keys these passages gave you. "
+            "Set sizes anew for where that is likely to be. Do it also when the answer seems to be here: a follow-up is a "
+            "small search, and it often shows what the first one did not.")
 
 
 def job_of(task: str, kind: str) -> str:
@@ -173,18 +198,22 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
 
     # 3. The passages closest to the situation, whole, whatever file they are in.
     job = job_of(task, kind)
-    room = LIMIT - len(text) - 2500
+    whole = min(passages.ROOM, max(8000, LIMIT - len(text) - 2500))      # follow-ups off: what the answer still has room for
     who = [main, *close] if matched else []
-    found_p = ps.find(task, who, job, budget=min(passages.ROOM, max(8000, room)), sizes=sizes)
+    found_p = ps.find(task, who, job, budget=room(0, whole), sizes=sizes)
     names = [d["path"] for d in ix.docs if matched and d["system"] == main and d["path"] not in used]
 
     def rest() -> str:
         ids = [p["id"] for k in found_p.values() for p in k]
         return ("\n\n" + passages.show(found_p, who)
-                + "\n\n## What to do next\nThese passages fit the situation as it is now. Each time the person reports something "
-                "new (a step done, an error, a different system) and before you say the job is finished, call find with what "
-                f"has happened so far in a few sentences, and have={','.join(ids)} so that you get only what is new. "
-                "Set sizes in each call to what you look for then."
+                + (again(0, ids) + "\n\n## Later in the job\nEach time the person reports something new (a step done, an error, a different "
+                "system) and before you say the job is finished, call find with step=0, what has happened so far in a few "
+                "sentences, and the ids you have, so that you get only what is new. Then make its follow-ups. Set sizes in "
+                "each call to what you look for then." if FOLLOW else
+                   "\n\n## What to do next\nThese passages fit the situation as it is now. Each time the person reports something "
+                   "new (a step done, an error, a different system) and before you say the job is finished, call find with what "
+                   f"has happened so far in a few sentences, and have={','.join(ids)} so that you get only what is new. "
+                   "Set sizes in each call to what you look for then.")
                 + (f"\n\n## Whole files on {main} (get_note)\n" + ", ".join(names) if names else ""))
 
     passages.fit(found_p, lambda: len(text) + len(rest()), who)

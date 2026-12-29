@@ -52,7 +52,7 @@ line per system, and asks for the rest:
 | MCP | What it does |
 |---|---|
 | `start_task(task)` | first call for a task: names the system it matched and the runners-up, gives that system's warnings in full, a procedure card if there is one (`kind: procedure` in the note's header), what to read before the first step, and the passages closest to the task. Says "No match" when the KB has nothing |
-| `find(situation, system, job, have, sizes)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning from each category (notes, fault reports, tickets, documents ...; rare words and vectors, merged). Every category is loaded, ranked, sized and shown the same way. A passage of another system than the ones named is marked as such and gets at most a third of its category's room. `have` lists passage ids the session already holds; `sizes` splits the one room between the categories, the notes included, e.g. `notes=4,faults=2,jira=1`. `sizes` is required in `find` and `start_task`: the session chooses in every call and the server has no split of its own; a call without it is refused with the list of categories |
+| `find(situation, system, job, have, step, sizes)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning from each category (notes, fault reports, tickets, documents ...; rare words and vectors, merged). Every category is loaded, ranked, sized and shown the same way. A passage of another system than the ones named is marked as such and gets at most a third of its category's room. `have` lists passage ids the session already holds; `sizes` splits the one room between the categories, the notes included, e.g. `notes=4,faults=2,jira=1`. `sizes` is required in `find` and `start_task`: the session chooses in every call and the server has no split of its own; a call without it is refused with the list of categories |
 | `save_correction(passage, wrong, right, why, their_yes)` | when the person says something in the KB is wrong, the session asks "Can I save the correction?", and only their yes gets here. Proposes the current fact for review, with the old text kept under it, marked. `KB_ASK=off` turns the ask and the tool off |
 
 - **Turn on:** set `CORE_MODE=small` and restart. **Turn off:** `full`, restart.
@@ -84,8 +84,48 @@ line per system, and asks for the rest:
   sources is built first (minutes, then kept on disk); until then every answer says what was not searched,
   and `/health` says `"search": "loading"`. To avoid the gap, build it while the old version still
   serves: `python server.py --index` with the new image and the same `/data` (install.sh does).
+- **Searching in steps** (`src/start_task.py`, on, `KB_FOLLOW=off`): a first search (`start_task`, or
+  `find` with `step` 0) returns 8,000 characters of passages and ends by asking for a follow-up;
+  the session writes it from what it has just read and passes `step` 1, then 2, each 5,500
+  characters. A session is told, not forced: `usage.jsonl` has the `step` of every `find`. Off: every search is one
+  full answer of up to 22,000 characters and nothing is asked for.
+- **Room by match** (`find` in `src/passages.py`, on, `KB_MATCH=off`): the weight the session gave
+  a category is multiplied by (the category's best match / the best match of any category) ** 8,
+  the mean of the word search and the vectors. A category that matches the situation badly gives
+  room to those that match it well. One rule for every category; a weight of 0 still leaves a
+  category out. Off: the session's weights stand exactly as given.
 - **Confidence** (`src/confidence.py`, off, `KB_CONFIDENCE=on`): passages a person reported wrong
   rank lower until they are corrected.
+- **Scratch pad** (`src/pad.py`, `src/pad_tools.py`, on, `KB_PAD=off`): short-term memory that all sessions of one person
+  share, in `$KB_DATA/pad.sqlite` of the server they run. Private to them: not in git, never in the search results. An entry is
+  a plain piece of text: a finding, an idea, what the person said, work under way.
+  - *Reading:* it comes with the core (at most 4,000 characters), then a notice of at most 300 after an answer when
+    something changed, 12,000 in all per reading of the core. The answers themselves are not shortened. `pad` shows more.
+  - *Writing:* `pad_write`, and the field `share` in `start_task` and `find`. The tool list calls it required; a call
+    without it is answered all the same, with a line that asks for it, because a client may still hold a tool list from before
+    the field. Text that is only category sizes is not written.
+  - *No decisions:* a text that says a person approved or decided something is refused, unless it quotes their words.
+    That is a check of the wording; it can't tell a false quote.
+  - *Into the KB:* `pad_distill` gives a session the oldest entries, after the person's yes. `submit_notes(pad_entries=...)` ties them
+    to a proposal, which must tag what came from them `from=scratch-pad`; results show the tag. An entry
+    leaves when that proposal is merged, or when a session clears it with a reason; never by age.
+  - Logins are refused by pattern, which a password in plain words can pass.
+  - The last core key fragment is 6 characters longer: that part is the session's own and tells the server what it has seen.
+  - Off: the tools, fields and texts are gone and the entries stay in the file for when it is on again.
+- **Settings of the search**, all environment variables of the container, read at start. Each
+  switch takes `on` or `off`; the ones with a number also take the number.
+
+  | Setting | Default | What it does |
+  |---|---|---|
+  | `KB_FOLLOW` | `on` (2) | follow-up searches asked for after each first search; `off`: none |
+  | `KB_FIRST` | 8000 | characters of passages in a first search, with follow-ups on |
+  | `KB_MORE` | 5500 | characters of passages in each follow-up |
+  | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
+  | `KB_PAD` | `on` | the scratch pad; `off` removes its tools, fields and texts |
+  | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
+  | `KB_ASK` | `on` | sessions ask "Can I save the correction?"; `off` also removes `save_correction` |
+
+  `install.sh` keeps the `KB_` lines of the settings file when it is run again.
 - **Ready-made data** (`src/release.py`): the notes repo has a release, `kb-data`, with
   the vectors and the other sources. The server gets it at the first start and looks
   for newer files at every refresh, with the token that clones the notes. The notes
@@ -105,7 +145,8 @@ line per system, and asks for the rest:
 - **Tags** are guessed: the system from the folder and the names in the text, the
   job from its words. A person overrides them in a note's header,
   `tags: job=reboot; system=ted,ag`, or for one section with
-  `<!-- tags: job=reboot; system=ted,ag -->` under its heading.
+  `<!-- tags: job=reboot; system=ted,ag -->` under its heading. `from=scratch-pad` in the same place says
+  where a text came from; it is shown with the passage and changes nothing in the search.
 
 The notes checkout follows the remote every `REFRESH_SECONDS`; the core and the
 instructions are rebuilt then, so a merged note reaches new sessions within one

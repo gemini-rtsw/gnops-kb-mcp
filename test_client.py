@@ -70,9 +70,9 @@ async def main(url: str, submit: bool):
             print("  core_key:", k["core_key"])
             await call(s, "list_briefings", k)
             if "find" in tools:                                       # CORE_MODE=small
-                await call(s, "start_task", {"task": "epics-base pin el8", **k})
-                await call(s, "find", {"situation": "epics-base pin el8", **k})
-                await call(s, "find", {"situation": "epics-base pin el8"})  # refused: no key
+                await call(s, "start_task", {"task": "epics-base pin el8", "sizes": "notes=1", "share": "none", **k})
+                await call(s, "find", {"situation": "epics-base pin el8", "sizes": "notes=1", "share": "none", **k})
+                await call(s, "find", {"situation": "epics-base pin el8", "sizes": "notes=1", "share": "none"})  # refused: no key
             else:
                 await call(s, "search_notes", {"query": "co-authored", **k})
                 await call(s, "search_notes", {"query": "epics-base pin el8", **k})
