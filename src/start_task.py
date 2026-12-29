@@ -188,9 +188,8 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
 
     # 3. The passages closest to the situation, whole, whatever file they are in.
     job = job_of(task, kind)
-    pages = 0 if first else passages.PAGES                 # CORE.md's header named the shared pages: leave the room to the notes
-    room = LIMIT - len(text) - 2500 - (passages.SHARED_BUDGET if pages else 0)
-    found_p = ps.find(task, [main, *close], job, budget=min(11000, max(5000, room)), pages=pages, sizes=sizes)
+    room = LIMIT - len(text) - 2500
+    found_p = ps.find(task, [main, *close], job, budget=min(passages.ROOM, max(8000, room)), sizes=sizes)
     names = [d["path"] for d in ix.docs if d["system"] == main and d["path"] not in used]
 
     def rest() -> str:
@@ -202,6 +201,6 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
                 "Set sizes in each call to what you look for then."
                 + f"\n\n## Whole files on {main} (get_note)\n" + ", ".join(names))
 
-    passages.fit(found_p, lambda: len(text) + len(rest()))
+    passages.fit(found_p, lambda: len(text) + len(rest()), [main, *close])
     text += rest()
     return text, {"match": found["match"], "kind": kind, "job": job, "system": main, "close": close, "chars": len(text)}

@@ -1,4 +1,4 @@
-"""python test_passages.py: tags, exact lookup, the other-system list and `have`, on a tiny made-up notes repo."""
+"""python test_passages.py: tags, exact lookup, the categories' rooms, other systems and `have`, on a tiny made-up notes repo."""
 import os
 import sys
 import tempfile
@@ -23,11 +23,12 @@ put("notes/alpha/reboot.md", "Detector crate", "## Reboot\nPress ctrl-x on the c
 put("notes/beta/reboot.md", "Detector crate", "## Reboot\nPress ctrl-x on the console, then wait nine minutes.")
 put("notes/gamma/label.md", "Data label", "## After a stop\n<!-- tags: system=alpha; job=reboot -->\nClear the label at 192.0.2.31 first.")
 P = passages.Passages(lookup.Index().docs)
-ids = lambda f, k: [p["path"] for p in f[k]]  # noqa: E731
+ids = lambda f, k: [p["path"] for p in f.get(k, [])]  # noqa: E731
+apart = lambda f, k, who: [p["path"] for p in f.get(k, []) if passages.other(p, who)]  # noqa: E731
 
 f = P.find("reboot the detector crate from the console", ["alpha"], "reboot")
-assert "notes/alpha/reboot.md" in ids(f, "inside") and "notes/beta/reboot.md" not in ids(f, "inside"), "tag filter"
-assert "notes/beta/reboot.md" in ids(f, "outside"), "the look-alike is shown apart, not hidden"
+assert ids(f, "notes")[0] == "notes/alpha/reboot.md" and apart(f, "notes", ["alpha"]) == ["notes/beta/reboot.md"], "the look-alike is shown, and named as another system's"
+assert "ANOTHER SYSTEM, not tagged alpha" in passages.show(f, ["alpha"]).split("wait nine minutes")[0].rsplit("###", 1)[1], "marked in the text"
 p = next(p for p in P.items if p["path"] == "notes/gamma/label.md")
 assert p["human"] and p["systems"] == {"alpha"} and p["jobs"] == {"reboot"}, "a person's tag wins"
 assert ids(P.find("what is 192.0.2.31", ["beta"]), "exact") == ["notes/gamma/label.md"], "exact address"
@@ -46,42 +47,47 @@ text, rec = start_task.start_task(lookup.Index(), P, "alpha work for ABC-123")
 assert rec["kind"] == "tr" and rec["system"] == "alpha" and "- core/steps.md:" in text and "ABC-123: **not in the KB**" in text, text
 assert "alpha is an instrument." in text, "warnings are always shown"
 
-# shared pages (core/) have a list of their own, whatever system is named, and are never called another system's
+# pages for every system (core/) are notes like the others: no list of their own, no system tag, so never another system's
 (tmp / "notes/core/moving.md").write_text("---\ntitle: Moving house\ndescription: x\n---\n## Order\nPack the boxes, then book the van.\n")
 (tmp / "notes/core/paint.md").write_text("---\ntitle: Paint\ndescription: x\n---\n## Order\nSand the wall, then book the van.\n")
 Q = passages.Passages(lookup.Index().docs)
 f = Q.find("the detector crate is packed, now book the van and the boxes", ["alpha"])
-assert ids(f, "shared") == ["core/moving.md", "core/paint.md"] and "notes/alpha/reboot.md" in ids(f, "inside"), f["shared"]
-assert not [p for k in ("inside", "outside") for p in ids(f, k) if p.startswith("core/")], "only in their own list"
-f = Q.find("book the van", ["alpha"], pages=0)
-assert not f["shared"] and "core/moving.md" in ids(f, "outside"), "ranked with the notes when the caller names them itself"
+assert set(f) == {"exact", "notes"} and {"core/moving.md", "core/paint.md", "notes/alpha/reboot.md"} <= set(ids(f, "notes")), f
+assert not [p for p in apart(f, "notes", ["alpha"]) if p.startswith("core/")], "a page for every system is nobody else's"
 
-# records: every source is a file with one shape; each with its own share of one room, apart from the notes, with source and date
+# every category is a file with one shape, and all of them, the notes too, share one room by the caller's weights
 import json  # noqa: E402
 import records  # noqa: E402
 src = tmp / "sources"
 src.mkdir()
 row = lambda k, t, **x: json.dumps({"key": k, "title": t, "text": "The detector crate stopped.", **x}) + "\n"  # noqa: E731
-(src / "faults.jsonl").write_text("".join(row(f"FLT-{i}", f"Crate stopped {i}", systems=["alpha"], created="2020-01-02") for i in range(100, 160)) + "not json\n")
+(src / "faults.jsonl").write_text("".join(row(f"FLT-{i}", f"Crate stopped {i}", systems=["alpha"], created="2020-01-02") for i in range(100, 160))
+                                  + row("FLT-900", "Crate stopped at beta", systems=["beta"]) + "not json\n")
 (src / "docs.jsonl").write_text(row("crate.txt", "Crate manual"))
 records.DIR = str(src)
 before = P.find("the detector crate stopped", ["alpha"])
 P = passages.Passages(lookup.Index().docs)
 f = P.find("the detector crate stopped", ["alpha"])
-assert ids(f, "inside") == ids(before, "inside"), "60 fault records do not move the notes"
-assert {p["source"] for p in f["records"]} == {"faults", "docs"}, "a small source has a room of its own"
-chars = lambda f: sum(len(p["text"]) + len(p["where"]) for p in f["records"])  # noqa: E731
-w = passages.weights("faults=4, docs=0")
+assert ids(f, "notes")[:1] == ids(before, "notes")[:1], "61 fault records do not push the notes out"
+assert set(f) == {"exact", "notes", "faults", "docs"}, "every category has a room of its own, however small it is"
+chars = lambda f: sum(len(p["text"]) + len(p["where"]) for v in f.values() for p in v)  # noqa: E731
+w = passages.weights("faults=4, docs=0, notes=0")
 g = P.find("the detector crate stopped", ["alpha"], sizes=w)
-assert w == {"faults": 4, "docs": 0} and {p["source"] for p in g["records"]} == {"faults"} and ids(g, "inside") == ids(f, "inside"), "the caller splits the room, the notes stay"
-assert chars(f) <= passages.ROOM and chars(g) <= passages.ROOM and P.find("crate", sizes={"faults": 0, "docs": 0})["records"], "one total; all zero is even"
+assert w == {"faults": 4, "docs": 0, "notes": 0} and set(g) == {"exact", "faults"}, "the caller sizes every category, the notes like the rest"
+assert chars(f) <= passages.ROOM and chars(g) <= passages.ROOM and len(P.find("crate", sizes={"faults": 0, "docs": 0, "notes": 0})) == 4, "one total; all zero is even"
+small = P.find("the detector crate stopped", ["alpha"], budget=3000, sizes={"notes": 0, "docs": 0})
+assert 2000 < chars(small) <= 3000, "what the others don't use goes to the one that can"
 assert ids(P.find("what was FLT-123"), "exact")[0] == "faults/FLT-123", "a ticket key finds its record"
+p = next(p for p in P.items if p["path"] == "faults/FLT-100")
+assert p["systems"] == {"alpha"} and "fault" not in p["jobs"] and next(p for p in P.items if p["path"] == "docs/crate.txt")["systems"] == set(), "tagged like a note"
+assert apart(f, "faults", ["alpha"]) in ([], ["faults/FLT-900"]) and "faults/FLT-900" in apart(P.find("crate stopped at beta", ["alpha"]), "faults", ["alpha"]), "the system tag counts in every category"
 shown = passages.show(f, ["alpha"])
-assert "(faults, 2020-01-02, alpha)" in shown and "not reviewed" in shown, shown
+assert "(faults/FLT-100; 2020-01-02; alpha | " in shown and "(notes/alpha/reboot.md; " in shown and "## faults: closest in meaning" in shown, shown
 
-f = {"exact": [], "shared": [], "inside": P.items[:1], "outside": P.items[:1] * 300, "records": P.items[-1:] * 300}
-passages.fit(f, lambda: len(passages.show(f, [])))
-assert len(passages.show(f, [])) <= passages.LIMIT and len(f["outside"]) == 1 < len(f["records"]), "over the limit: other systems go first"
+big = lambda path, who, n: [{**P.items[0], "path": path, "systems": {who}}] * n  # noqa: E731
+f = {"exact": [], "notes": big("a", "alpha", 2) + big("b", "beta", 300), "faults": big("c", "alpha", 300)}
+passages.fit(f, lambda: len(passages.show(f, ["alpha"])), ["alpha"])
+assert len(passages.show(f, ["alpha"])) <= passages.LIMIT and len([p for p in f["notes"] if p["path"] == "a"]) == 2, "over the limit: another system's go first"
 np = passages.np
 best, everyone, last = np.arange(500, 0, -1), np.ones(500, bool), np.arange(500) >= 499
 assert 499 not in P._ranked([best], everyone) and 499 in P._ranked([best], everyone, last), "499 better ones of other systems do not push it out"
@@ -104,7 +110,7 @@ docs = lookup.Index().docs + [
     doc("notes/alpha/guess.md", "The quagga valve sticks.\n\n<!-- status: uncertain; why=seen once -->\nThe quagga valve sticks when cold.")]
 P = passages.Passages(docs)
 f = P.find("zebra feed hostone", ["alpha"])
-got = ids(f, "inside")
+got = ids(f, "notes")
 assert got.index("notes/alpha/feed.md") < got.index("notes/alpha/feed-old.md"), got
 shown = passages.show(f, ["alpha"])
 assert "OLDER, kept for the history" in shown and "Why: the feed moved" in shown and "status:" not in shown, shown
@@ -126,5 +132,5 @@ if model := embed.load():
     v = model.passages(["Press ctrl-x to reboot the crate.", "The mirror cover motor has a new belt."]) @ model.query("how do I restart the electronics")
     assert v[0] > v[1], v
 P.vec = None
-assert ids(P.find("reboot the detector crate", ["alpha"]), "inside"), "words and tags alone"
+assert ids(P.find("reboot the detector crate", ["alpha"]), "notes"), "words and tags alone"
 print("all passed; vectors", "on" if model else "off")

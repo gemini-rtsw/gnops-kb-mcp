@@ -319,9 +319,10 @@ def get_briefing(ctx: Context, system: str, core_key: str = KEY) -> str:
     return _briefing(system) + notes.stamp(f"briefings/{system}.md")
 
 
-SIZES = Field("", description="how to split the room for the other sources: a weight from 0 to 4 for each, e.g. "
-                              "faults=4,jira=1. Raise the ones likely to hold the answer, 0 leaves one out; the total "
-                              "stays the same. Set it in each call to fit what you look for; empty: even")
+SIZES = Field("", description="how to split the room between the categories (notes and every other source): a weight "
+                              "from 0 to 4 for each, e.g. notes=4,faults=2,jira=1. Raise the ones likely to hold the "
+                              "answer, 0 leaves one out; the total stays the same. Set it in each call to fit what you "
+                              "look for; one you don't name counts 1")
 
 
 def start_task(ctx: Context, task: str, core_key: str = KEY,
@@ -354,9 +355,8 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
 
     situation: a few sentences on what is happening: what was reported, done, seen, and what comes next
     (error text, PVs, addresses and ticket keys as written). Returns whole passages: exact matches first,
-    then the two shared pages that fit best (how a change goes to production, how we migrate ...; read one with
-    get_note before the step it covers), then the closest in meaning for the tagged systems, then the closest from other systems, marked as such,
-    then records from other sources (fault reports, tickets, documents) with their source and date.
+    then the closest in meaning from each category (notes, fault reports, tickets, documents ...), each
+    with its path, date and systems. A passage of another system than the ones you asked for is marked as such.
     """
     _gate(ctx, core_key, "find", query=situation, system=system, job=job, sizes=sizes)
     _wait_ready()
@@ -369,7 +369,7 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
     head = f"No briefing for {', '.join(unknown)}; that filter was ignored.\n\n" if unknown else ""
     if missing["unknown_words"]:
         head += f"In no note: {', '.join(missing['unknown_words'][:10])}.\n\n"
-    passages.fit(got, lambda: len(head) + len(passages.show(got, systems)))
+    passages.fit(got, lambda: len(head) + len(passages.show(got, systems)), systems)
     return _gap + head + passages.show(got, systems) + (correction.ASK if correction.ON else "")
 
 
@@ -436,7 +436,7 @@ def set_mode() -> None:
         print("CORE_MODE=small, but the notes have no CORE.md: serving the full core", flush=True)
     for tool in (start_task, find, *([save_correction] if correction.ON else [])) if SMALL else (search_notes,):
         if tool in (start_task, find) and (about := records.about()):
-            tool.__doc__ += f"\n    The other sources, for sizes:\n{about}\n"
+            tool.__doc__ += f"\n    The categories, for sizes:\n      {passages.NOTES}: the team's notes, briefings and shared pages; reviewed\n{about}\n"
         mcp.tool()(tool)
 
 
