@@ -21,5 +21,10 @@ GITHUB_TOKEN=
 CORE_MODE=full
 # With the small core, sessions ask "Can I save the correction?" when the person corrects something. off: they don't.
 KB_ASK=on
+# How find and start_task split the room of an answer between the categories (notes, faults, jira ...) when a
+# session names no sizes: a weight for each, one not named counts 1. Empty: even. A session's own sizes go before it.
+# notes=9: measured 2026-12-28 on 312 points held in notes and 27 in other sources. Even: 144 and 21 shown;
+# notes=9: 210 and 14; the version before, with a fixed room for the notes: 211 and 7.
+KB_SIZES=notes=9
 # How often to pick up merged changes, in seconds.
 REFRESH_SECONDS=300

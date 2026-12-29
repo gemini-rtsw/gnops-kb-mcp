@@ -320,9 +320,10 @@ def get_briefing(ctx: Context, system: str, core_key: str = KEY) -> str:
 
 
 SIZES = Field("", description="how to split the room between the categories (notes and every other source): a weight "
-                              "from 0 to 4 for each, e.g. notes=4,faults=2,jira=1. Raise the ones likely to hold the "
-                              "answer, 0 leaves one out; the total stays the same. Set it in each call to fit what you "
-                              "look for; one you don't name counts 1")
+                              "for each, e.g. notes=4,faults=4,jira=0. Raise the ones likely to hold the answer, 0 leaves "
+                              "one out; the total stays the same. Set it in each call to fit what you look for. One you "
+                              "don't name counts 1" + (f", but for this server's setting: {os.environ['KB_SIZES']}"
+                                                       if os.environ.get("KB_SIZES") else ""))
 
 
 def start_task(ctx: Context, task: str, core_key: str = KEY,
