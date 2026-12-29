@@ -55,6 +55,9 @@ EVERY = 2                    # in each category, files that belong to every syst
 PER_FILE = 6                 # passages one file or record may give to an answer. Measured 2026-12-28: 4 shows 213 of 339 points, 6 220, 12 221
 OTHER = 1 / 3                # the part of a category's room that another system's pieces may use
 DEEP = 200                   # pieces each of the two searches may put forward in each category
+MATCH = notes.number("KB_MATCH", 8)     # room by match: the weight the session gave a category is multiplied by (the category's
+#                                         best match / the best match of any category) ** MATCH. off: the session's weights
+#                                         stand exactly as given. Measured 2026-12-28 with 8: 234 against 221 of 339 points
 LIMIT = 24000                # characters of one answer: Claude Code shows about 25k of a tool result
 ROOM = 22000                 # characters of passages in one answer, for all categories together
 NOTES = "notes"              # the category of the pieces cut from the notes repo. Searching treats it as any other;
@@ -429,6 +432,12 @@ class Passages:
         share = {c: (sizes or {}).get(c, 1) for c in order}
         if not sum(share.values()):
             share = dict.fromkeys(share, 1)
+        # Room by match, one rule for every category: one that matches the situation badly gives room to those that
+        # match it well. The match is the category's best raw score over the best of any, the mean of the two searches.
+        near = [{c: float(np.where(self.source == c, s, 0).max()) for c in order} for s in scores]
+        match = {c: sum(n[c] / (max(n.values()) or 1) for n in near) / len(near) for c in order}
+        if MATCH and sum(share[c] * match[c] ** MATCH for c in order):
+            share = {c: share[c] * match[c] ** MATCH for c in order}
         spare = sum(fill(c, int(room * share[c] / sum(share.values()))) for c in order if share[c])
         for c in order:                                   # what one did not use, to the others, the best match first
             if share[c] and spare > 0:

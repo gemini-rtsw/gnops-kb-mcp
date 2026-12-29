@@ -88,6 +88,15 @@ assert w == {"faults": 4, "docs": 0, "notes": 0} and set(g) == {"exact", "faults
 assert chars(f) <= passages.ROOM and chars(g) <= passages.ROOM and len(P.find("crate", sizes={"faults": 0, "docs": 0, "notes": 0})) == 4, "one total; all zero is even"
 small = P.find("the detector crate stopped", ["alpha"], budget=3000, sizes={"notes": 0, "docs": 0})
 assert 2000 < chars(small) <= 3000, "what the others don't use goes to the one that can"
+# room by match: the category that matches the situation best gets room from those that match it badly; off: the weights as given
+part = lambda f, c: sum(len(p["text"]) + len(p["where"]) for p in f.get(c, []))  # noqa: E731
+even = {"faults": 1, "docs": 1, "notes": 1}
+on = P.find("the detector crate stopped", budget=3000, sizes=even)
+passages.MATCH = 0
+off = P.find("the detector crate stopped", budget=3000, sizes=even)
+passages.MATCH = 8
+assert part(on, "faults") > part(off, "faults") and part(on, "notes") <= part(off, "notes"), "room by match"
+assert "faults" not in P.find("the detector crate stopped", sizes={"faults": 0}), "0 still leaves a category out"
 assert ids(P.find("what was FLT-123"), "exact")[0] == "faults/FLT-123", "a ticket key finds its record"
 p = next(p for p in P.items if p["path"] == "faults/FLT-100")
 assert p["systems"] == {"alpha"} and "fault" not in p["jobs"] and next(p for p in P.items if p["path"] == "docs/crate.txt")["systems"] == set(), "tagged like a note"
