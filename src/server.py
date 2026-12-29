@@ -342,9 +342,19 @@ SIZES = Field(description="REQUIRED in every call: how to split the room of the 
                           "description. Choose again when what you look for changes")
 
 
+def _known() -> list[str]:
+    return sorted({passages.NOTES, *(p.name.split(".")[0] for p in records.files())})
+
+
+def only_sizes(text: str) -> bool:
+    """Nothing but weights of the categories, e.g. faults=4,logs=2."""
+    names = "|".join(map(re.escape, _known()))
+    return bool(re.fullmatch(rf"\W*(sizes\W+)?((?:{names})\s*[=:]\s*\d+(\.\d+)?\W*)+", text, re.I))
+
+
 def _sizes(text: str) -> dict:
     """The weights a session chose, or a refusal that names the categories: the server has no split of its own."""
-    known = sorted({passages.NOTES, *(p.name.split(".")[0] for p in records.files())})
+    known = _known()
     got = {k: v for k, v in passages.weights(text).items() if k in known}
     if not got:
         raise ValueError(f"Set sizes: a weight for each category you want, for what you look for now, e.g. "
@@ -474,6 +484,8 @@ def set_mode() -> None:
             tool.__doc__ += "\n    The categories, for sizes:\n" + "\n".join(sorted([f"      {passages.NOTES}: the team's notes, briefings and shared pages; reviewed", *about.splitlines()])) + "\n"
         mcp.tool()(pad_tools.sharing(sys.modules[__name__], tool) if pad.ON and tool in (start_task, find) else tool)
     if pad.ON:
+        for tool in (start_task, find) if SMALL else ():
+            pad_tools.ask_for_it(mcp._tool_manager.get_tool(tool.__name__))
         for tool, wrap in ((get_note, pad_tools.telling), (submit_notes, pad_tools.covering)):
             mcp.remove_tool(tool.__name__)
             mcp.tool()(wrap(sys.modules[__name__], tool))

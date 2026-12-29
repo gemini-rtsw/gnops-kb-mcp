@@ -101,7 +101,9 @@ line per system, and asks for the rest:
   a plain piece of text: a finding, an idea, what the person said, work under way.
   - *Reading:* it comes with the core (at most 4,000 characters), then a notice of at most 300 after an answer when
     something changed, 12,000 in all per reading of the core. The answers themselves are not shortened. `pad` shows more.
-  - *Writing:* `pad_write`, and the field `share`, required in `start_task` and `find`.
+  - *Writing:* `pad_write`, and the field `share` in `start_task` and `find`. The tool list calls it required; a call
+    without it is answered all the same, with a line that asks for it, because a client may still hold a tool list from before
+    the field. Text that is only category sizes is not written.
   - *No decisions:* a text that says a person approved or decided something is refused, unless it quotes their words.
     That is a check of the wording; it can't tell a false quote.
   - *Into the KB:* `pad_distill` gives a session the oldest entries, after the person's yes. `submit_notes(pad_entries=...)` ties them

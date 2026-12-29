@@ -14,13 +14,18 @@ from pydantic import Field
 
 import pad
 
-SHARE = Field(description="REQUIRED in every call: what goes on the scratch pad for the other sessions. Go by the person's last message and your work since "
+SHARE = Field("", description="REQUIRED in every call: what goes on the scratch pad for the other sessions. Go by the person's last message and your work since "
                           "your last call. If either holds a statement, not only a question, write it here: a rule or wish, a fact or finding, "
                           "an idea, something tried that did not work, and the change you are asked to make or are making (what, where), so nobody "
                           "does it twice or against it. Also if it is not checked yet (say so), small, or not in the KB. The point first, then where it "
                           "was seen. What the person said: their exact words in \"quotation marks\". Your own idea: call it an idea. Never write that the "
                           f"person approved or decided something. At most {pad.ENTRY} characters. No logins. Only if there was nothing but a "
                           "question, or it is on the pad already: none")
+FIELD = "share"
+# A client can keep the definition of a tool it loaded before the field existed, also after it reconnects: the call works
+# without the field, and this line is all such a session hears of it.
+ASK = f"NOT SHARED: did the person tell you something, or did you find something out? Call pad_write with it now. If not: {FIELD}=\"none\"."
+WEIGHTS = f"NOT WRITTEN: {FIELD} held only category sizes, which go in sizes. {FIELD} is for what you were told or found out."
 COVERS = Field("", description="scratch pad entries this proposal covers, with the revision you read, e.g. p12@1,p15@3; they leave the pad when it is "
                                f"merged. What comes from them must carry the tag from={pad.SOURCE} (pad_distill says how)")
 TAGGED = re.compile(rf"(?m)^(?:<!--\s*)?tags:[^\n]*\bfrom\s*=\s*[^;\n]*\b{pad.SOURCE}\b")
@@ -31,14 +36,14 @@ ORDER = (" The core ends with the scratch pad, short-term memory all sessions of
          "at once. That needs no permission.")
 
 
-def _say(server, core_key: str, situation: str = "", share: str = "") -> str:
+def _say(server, core_key: str, situation: str = "", share: str | None = None) -> str:
     try:
         tag = server._tag(core_key)
-        said = pad.share(tag, share) if share.strip() else ""
+        said = "" if share is None else ASK if not share.strip() else WEIGHTS if server.only_sizes(share) else pad.share(tag, share)
         text = pad.notice(tag, situation, said)
     except Exception as e:      # noqa: BLE001
         print(f"pad: {type(e).__name__}: {e}", flush=True)
-        text = "" if pad.nothing(share) else f"{pad.MARK} NOT WRITTEN: the pad can't be used now."
+        text = "" if pad.nothing(share or "") else f"{pad.MARK} NOT WRITTEN: the pad can't be used now."
     return f"\n\n{text}" if text else ""
 
 
@@ -63,10 +68,18 @@ def _more(tool, run, **fields):
 
 def sharing(server, tool):
     """start_task and find: the session gives what is new with its question, and gets the pad's news after the answer."""
-    def run(*a, share: str, **k):
+    def run(*a, share: str = "", **k):
         given = inspect.signature(tool).bind(*a, **k).arguments
         return tool(*a, **k) + _say(server, given.get("core_key", ""), given.get("task") or given.get("situation", ""), share)
     return _more(tool, run, share=SHARE)
+
+
+def ask_for_it(tool) -> None:
+    """tool: start_task or find as registered. The tool list calls the field required, so that
+    sessions fill it in; a call without it is answered all the same."""
+    schema = tool.parameters
+    schema["properties"][FIELD].pop("default", None)
+    schema["required"] = [*schema.get("required", []), FIELD]
 
 
 def telling(server, tool):

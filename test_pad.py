@@ -196,8 +196,22 @@ def main():
     pad.write("other1", "another matter\n", "Y")
     both = T['find'](ctx, "pump valve trips", key, **{**p, "share": "Belt lamp crate moved to shelf nine " + "far " * 200})[len(empty[0]):]
     assert "Your text is" in both and "another matter" in both and len(both) <= pad.NOTICE + 2
-    import inspect
-    assert all(inspect.signature(T[f]).parameters["share"].default.is_required() for f in ('find', 'start_task'))
+    # the tool list calls share required; a call without it is answered, with one line that asks for it
+    listed = {t.name: t.input_schema for t in asyncio.run(server.mcp.list_tools())}
+    for f, words in (("find", {"situation": "pump valve trips"}), ("start_task", {"task": "pump valve trips"})):
+        assert "share" in listed[f]["required"] and "default" not in listed[f]["properties"]["share"] and "sizes" in listed[f]["required"]
+        model = server.mcp._tool_manager.get_tool(f).fn_metadata.arg_model
+        assert model.model_validate({**words, "sizes": "notes=1"}).share == ""
+    count = len(entries())
+    k4, _ = core()
+    without = T['find'](ctx, "pump valve trips", k4, **{k: v for k, v in p.items() if k != "share"})
+    assert without == empty[0] + f"\n\n{pad.MARK} {pad_tools.ASK}" == T['find'](ctx, "pump valve trips", bare, **{**p, "share": " "})
+    assert max(len(pad_tools.ASK), len(pad_tools.WEIGHTS)) + len(pad.MARK) + 1 <= pad.NOTICE // 2, "never cut short"
+    # category sizes put in the wrong field are not written; a fact with a number in it is
+    for wrong in ("notes=1", "sizes: notes=4, notes=0.5", "Notes: 2;"):
+        assert T['find'](ctx, "pump valve trips", k4, **{**p, "share": wrong}) == empty[0] + f"\n\n{pad.MARK} {pad_tools.WEIGHTS}"
+    assert len(entries()) == count
+    assert not any(map(server.only_sizes, ("", "none", "port=8115", "notes=1 gave the best answer", "notes")))
     pad.clear(",".join(pad.name(e) for e in entries() if e["id"] != "p1"), "only for this test")
     key2, text2 = core()
     assert "checked by hand" in text2 and key2 != key and key2[:-pad.TAG] == bare and server._current == re.search(r"version (\w+)", text2)[1]
