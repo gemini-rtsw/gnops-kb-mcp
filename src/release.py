@@ -32,7 +32,7 @@ def fetch() -> bool:
             if r.status_code == 404:
                 return False
             r.raise_for_status()
-            assets = [a for a in r.json()["assets"] if re.fullmatch(r"[\w-]+\.(npz|jsonl\.gz)", a["name"])]
+            assets = [a for a in r.json()["assets"] if re.fullmatch(r"[\w-]+\.(npz|jsonl\.gz)|about\.json", a["name"])]
             DIR.mkdir(parents=True, exist_ok=True)
             state = DIR / "state.json"
             have = json.loads(state.read_text()) if state.exists() else {}
@@ -50,7 +50,7 @@ def fetch() -> bool:
                 have[a["name"]] = a["id"]
                 state.write_text(json.dumps(have))
                 print(f"release: got {a['name']}, {a['size'] >> 20} MB", flush=True)
-            gone = {p.name for p in DIR.glob("*") if p.name.endswith((".npz", ".jsonl.gz"))} - {a["name"] for a in assets}
+            gone = {p.name for p in DIR.glob("*") if p.name.endswith((".npz", ".jsonl.gz")) or p.name == "about.json"} - {a["name"] for a in assets}
             for name in gone:                            # taken out of the release: taken out here
                 (DIR / name).unlink()
             return bool(new or gone)

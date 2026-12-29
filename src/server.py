@@ -73,7 +73,8 @@ def core_order() -> str:
             "the core key every other gnops-kb tool requires (core_key). Then call start_task with the "
             "user's task in their words: it returns the system's warnings and what the team knows that "
             "fits. During the job call find with the situation each time something new is reported and "
-            "before you say it is done. Do this in every session, even when the task looks small. The core is the team's "
+            "before you say it is done. Both need sizes: how much of the answer each category (notes, faults ...) "
+            "gets, chosen by you for what you look for then. Do this in every session, even when the task looks small. The core is the team's "
             "working agreement: what you may and may not do on production, and how the user works with "
             "you. When the subject changes, call start_task again. After your context is compacted or "
             "cleared, read the core and call start_task again."
@@ -319,9 +320,22 @@ def get_briefing(ctx: Context, system: str, core_key: str = KEY) -> str:
     return _briefing(system) + notes.stamp(f"briefings/{system}.md")
 
 
-SIZES = Field("", description="how to split the room for the other sources: a weight from 0 to 4 for each, e.g. "
-                              "faults=4,jira=1. Raise the ones likely to hold the answer, 0 leaves one out; the total "
-                              "stays the same. Set it in each call to fit what you look for; empty: even")
+SIZES = Field(description="REQUIRED in every call: how to split the room of the answer between the categories, for what "
+                          "you need now. A weight for each category, e.g. faults=4,logs=2,notes=2,jira=0: raise the ones "
+                          "likely to hold the answer, 0 leaves one out, one you don't name counts 1; the total stays the "
+                          "same. The server favours no category: what each holds is listed in this tool's "
+                          "description. Choose again when what you look for changes")
+
+
+def _sizes(text: str) -> dict:
+    """The weights a session chose, or a refusal that names the categories: the server has no split of its own."""
+    known = sorted({passages.NOTES, *(p.name.split(".")[0] for p in records.files())})
+    got = {k: v for k, v in passages.weights(text).items() if k in known}
+    if not got:
+        raise ValueError(f"Set sizes: a weight for each category you want, for what you look for now, e.g. "
+                         f"{known[0]}=4,{known[-1]}=1. The categories: {', '.join(known)}. One you don't name counts 1, 0 leaves "
+                         "it out. The server does not choose for you.")
+    return got
 
 
 def start_task(ctx: Context, task: str, core_key: str = KEY,
@@ -340,7 +354,7 @@ def start_task(ctx: Context, task: str, core_key: str = KEY,
     if not _valid(core_key):
         _gate(ctx, core_key, "start_task", task=task)     # logs the refusal and raises
     _wait_ready()
-    text, rec = tasks.start_task(_index, _passages, task, kind.strip().lower(), system, passages.weights(sizes))
+    text, rec = tasks.start_task(_index, _passages, task, kind.strip().lower(), system, _sizes(sizes))
     _log(ctx, "start_task", task=task, sizes=sizes, **rec)
     return _gap + text + (correction.ASK if correction.ON else "")
 
@@ -354,22 +368,22 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
 
     situation: a few sentences on what is happening: what was reported, done, seen, and what comes next
     (error text, PVs, addresses and ticket keys as written). Returns whole passages: exact matches first,
-    then the two shared pages that fit best (how a change goes to production, how we migrate ...; read one with
-    get_note before the step it covers), then the closest in meaning for the tagged systems, then the closest from other systems, marked as such,
-    then records from other sources (fault reports, tickets, documents) with their source and date.
+    then the closest in meaning from each category (notes, fault reports, tickets, documents ...), each
+    with its path, date and systems. A passage of another system than the ones you asked for is marked as such.
     """
     _gate(ctx, core_key, "find", query=situation, system=system, job=job, sizes=sizes)
+    chosen = _sizes(sizes)
     _wait_ready()
     ids = {x.strip() for x in have.split(",") if x.strip()}
     systems = [x.strip().lower() for x in system.split(",") if x.strip()]
     unknown = [x for x in systems if x not in _passages.names]
     systems = [x for x in systems if x in _passages.names]
-    got = _passages.find(situation, systems, job.strip().lower(), ids, sizes=passages.weights(sizes))
+    got = _passages.find(situation, systems, job.strip().lower(), ids, sizes=chosen)
     missing = _index.search(situation, 1)
     head = f"No briefing for {', '.join(unknown)}; that filter was ignored.\n\n" if unknown else ""
     if missing["unknown_words"]:
         head += f"In no note: {', '.join(missing['unknown_words'][:10])}.\n\n"
-    passages.fit(got, lambda: len(head) + len(passages.show(got, systems)))
+    passages.fit(got, lambda: len(head) + len(passages.show(got, systems)), systems)
     return _gap + head + passages.show(got, systems) + (correction.ASK if correction.ON else "")
 
 
@@ -436,7 +450,7 @@ def set_mode() -> None:
         print("CORE_MODE=small, but the notes have no CORE.md: serving the full core", flush=True)
     for tool in (start_task, find, *([save_correction] if correction.ON else [])) if SMALL else (search_notes,):
         if tool in (start_task, find) and (about := records.about()):
-            tool.__doc__ += f"\n    The other sources, for sizes:\n{about}\n"
+            tool.__doc__ += "\n    The categories, for sizes:\n" + "\n".join(sorted([f"      {passages.NOTES}: the team's notes, briefings and shared pages; reviewed", *about.splitlines()])) + "\n"
         mcp.tool()(tool)
 
 

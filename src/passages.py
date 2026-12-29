@@ -1,11 +1,16 @@
-"""Passages: the notes cut into self-contained pieces, each with an id, tags and a vector.
+"""Passages: everything the KB holds, cut into self-contained pieces, each with an id, a category, tags and a vector.
+
+One kind of thing. A piece comes from a note or from a record of another source (records.py); its category is the
+name of where it came from (notes, faults, jira ...). Loading, ranking, the room in an answer, marks and the way a
+piece is shown are the same for every category. A new category is a new file, no code.
 
 The notes stay plain markdown, reviewed as today. After a refresh every file is cut at its headings,
 long sections at paragraphs, bullets or table rows. Each piece keeps its file title and headings, so it
 says which system and job it belongs to even when read alone.
 
-Tags. system: the folder, plus every system the piece names. job: reboot, restart, install ... guessed
-from the words. A person overrides the guess in the text, for a file or for one section:
+Tags. system: what the source says (a note's folder, a record's systems), plus every system the piece names; a piece
+with none belongs to every system. job: reboot, restart, install ... guessed from the words. A person overrides the
+guess in a note's text, for a file or for one section:
     tags: job=reboot; system=ted,ag            (in the file header)
     <!-- tags: job=reboot; system=ted,ag -->   (under a heading)
 
@@ -19,16 +24,15 @@ With text=the words that are wrong, only the pieces that hold them are marked, n
 find() labels marked pieces, puts the current text first and brings it along when only the old one matched. Every
 result shows its date. Newer is not taken to be right: a stale copy can carry the newer date.
 
-find() keeps the kinds of match apart:
+find():
   exact    a ticket, IP, PV or file:line in the question is looked up, never compared by likeness
-  tags     system filters the notes; other systems' pieces come back in a separate list, named as such
-  meaning  rare words (BM25) and vectors (embed.py), merged by rank; the job tag moves a piece up
-  shared   pages for every system (core/: how a change goes to production, how we migrate ...) have a list of
-           their own. Beside a system's own words they always lose, and a job that turns into another kind of
-           job needs a page that its first message gave no reason to name
-  records  the other sources (records.py) are in the same index with a source and a date, in lists of their own, so
-           a source of any size cannot push the notes out. Together they have one fixed room (ROOM), split between
-           them evenly or by the weights the caller gives: more sources, or more in one, never make an answer longer
+  meaning  rare words (BM25) and vectors (embed.py), merged by rank within each category; the job tag moves a piece up
+  tags     the asked systems' pieces and the others each have places of their own in a category's ranking; another
+           system's pieces get at most a third of the category's room and are named as such
+  room     one room for an answer, split between the categories evenly or by the weights the caller gives (sizes),
+           so a category of any size cannot push another out, and more categories never make an answer longer.
+           The session sets the weights in every call, for what it needs then; the tools refuse a call without them.
+           What a category does not use goes to the others
 """
 
 import hashlib
@@ -47,12 +51,14 @@ import numpy as np
 import records
 
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
-DEEP = 200                   # pieces each of the two searches may put forward, for the notes and for each source
+EVERY = 2                    # in each category, files that belong to every system (no system tag) that get one passage first
+PER_FILE = 6                 # passages one file or record may give to an answer. Measured 2026-12-28: 4 shows 213 of 339 points, 6 220, 12 221
+OTHER = 1 / 3                # the part of a category's room that another system's pieces may use
+DEEP = 200                   # pieces each of the two searches may put forward in each category
 LIMIT = 24000                # characters of one answer: Claude Code shows about 25k of a tool result
-NOTES = "notes"
-SHARED = "core/"             # notes that belong to every system
-PAGES, SHARED_BUDGET = 2, 1800   # shared pages named per call, and characters for their closest passages
-ROOM = 5000                  # characters for all other sources together
+ROOM = 22000                 # characters of passages in one answer, for all categories together
+NOTES = "notes"              # the category of the pieces cut from the notes repo. Searching treats it as any other;
+                             # the name is used only where a person's edit is concerned (submit check, corrections): notes can be edited
 JOBS = {
     "reboot": r"\breboot|\breset\b|ctrl-?x|sysreset|power.?cycl|boot bar|relay",
     "restart": r"\brestart|systemctl|\binit\b",
@@ -142,8 +148,7 @@ class Words:
         post: dict[str, tuple[array, array]] = defaultdict(lambda: (array("i"), array("f")))
         self.len = np.zeros(len(items), "float32")
         for i, p in enumerate(items):
-            name = f"{p['home']} {p['path'][:-3]} " if p["source"] == NOTES else ""
-            toks = lookup.words(f"{name}{p['where']} {p['text']}")
+            toks = lookup.words(f"{p['home']} {p['path'].removesuffix('.md')} {p['where']} {p['text']}")
             self.len[i] = len(toks)
             for w, n in Counter(toks).items():
                 post[w][0].append(i)
@@ -158,22 +163,35 @@ class Words:
         return None if k is None else (self.piece[self.start[k]:self.start[k + 1]], self.times[self.start[k]:self.start[k + 1]])
 
 
-def _record_items(path: Path) -> list[dict]:
+def _names_rx(names) -> re.Pattern | None:
+    return re.compile(rf"(?<![\w-])(?:{'|'.join(re.escape(n) for n in sorted(names, key=len, reverse=True))})(?![\w-])", re.I) if names else None
+
+
+def _piece(source: str, path: str, where: str, text: str, date: str, home: str, systems: set, names: re.Pattern | None,
+           human: dict | None = None, mark: dict | None = None, fixes: list | None = None) -> dict:
+    """One piece, made the same way whatever it was cut from."""
+    full, human = f"{where}\n{text}", human or {}
+    also = {x.lower() for x in names.findall(full)} if names else set()
+    return {"id": hashlib.sha256(f"{path}\0{full}".encode()).hexdigest()[:8],
+            "source": source, "date": date, "path": path, "where": where, "text": text, "home": home,
+            "systems": human.get("system") or (set(systems) | also) - {""},
+            "jobs": human.get("job") or {j for j, rx in JOB_RX.items() if rx.search(full)}, "human": bool(human),
+            "mark": mark, "fixes": fixes or [], "exact": {x.lower() for x in EXACT.findall(full)}}
+
+
+def _record_items(path: Path, names: re.Pattern | None = None) -> list[dict]:
     out = []
     for r in records.load([path]):
         where = f"{r['key']}: {r['title']}"
         for text in [r["text"].strip()] if r["cut"] else _cut(r["text"].strip()) or [""]:
-            full = f"{where}\n{text}"
-            out.append({
-                "id": hashlib.sha256(f"{r['source']}\0{full}".encode()).hexdigest()[:8], "source": r["source"], "date": r["date"],
-                "path": f"{r['source']}/{r['key']}", "where": where, "text": text, "home": "", "systems": r["systems"],
-                "jobs": set(), "human": False, "mark": None, "fixes": [], "exact": {x.lower() for x in EXACT.findall(full)}})
+            out.append(_piece(r["source"], f"{r['source']}/{r['key']}", where, text, r["date"], "", r["systems"], names))
     return out
 
 
 def _kept(path: Path) -> Path:
-    """Where the index of a source file is kept, beside the vectors. The name changes with the file and with this code."""
+    """Where the index of a source file is kept, beside the vectors. The name changes with the file, this code and the systems' names."""
     code = b"".join(Path(m.__file__).read_bytes() for m in (lookup, records)) + Path(__file__).read_bytes()
+    code += ",".join(sorted(b["system"] for b in notes.briefings())).encode()
     st = path.stat()
     return embed.CACHE / f"{path.name.split('.')[0]}-{hashlib.sha256(code + f'{st.st_size}:{st.st_mtime_ns}'.encode()).hexdigest()[:16]}.idx"
 
@@ -183,13 +201,13 @@ def ready() -> bool:
     return all(_kept(p).exists() for p in records.files())
 
 
-def _source(path: Path) -> tuple[list[dict], Words]:
+def _source(path: Path, names: re.Pattern | None = None) -> tuple[list[dict], Words]:
     """The pieces and words of one source file, from disk when nothing changed."""
     kept = _kept(path)
     try:
         return pickle.loads(kept.read_bytes())      # written below by this server, never fetched
     except Exception:      # noqa: BLE001  none yet, or cut short
-        items = _record_items(path)
+        items = _record_items(path, names)
         got = items, Words(items)
         try:
             kept.parent.mkdir(parents=True, exist_ok=True)
@@ -203,9 +221,8 @@ def _source(path: Path) -> tuple[list[dict], Words]:
 
 class Passages:
     def __init__(self, docs: list[dict], sources: bool = True):
-        names = {b["system"] for b in notes.briefings()}
-        self.names = names
-        name_rx = {s: re.compile(rf"(?<![\w-]){re.escape(s)}(?![\w-])", re.I) for s in names}
+        self.names = {b["system"] for b in notes.briefings()}
+        names = _names_rx(self.names)
         self.items: list[dict] = []
         for d in docs:
             if d["path"].startswith("TEAM") or d["system"] == "" and not d["path"].startswith("core/"):
@@ -232,18 +249,10 @@ class Passages:
                 body = TAGLINE.sub("", rest).strip()
                 fixes = [(k.strip().lower(), _fields(m[2] or "")) for m in CORRECTS.finditer(body) for k in m[1].split(",")]
                 for text, mark in [(t, k or filemark) for run, k in _marked(CORRECTS.sub("", body)) for t in _cut(run.strip())]:
-                    full = f"{where}\n{text}"
-                    also = {s for s, rx in name_rx.items() if rx.search(full)}
-                    jobs = {j for j, rx in JOB_RX.items() if rx.search(full)}
-                    self.items.append({
-                        "id": hashlib.sha256(f"{d['path']}\0{full}".encode()).hexdigest()[:8], "source": NOTES, "date": _day(days, text), "mark": mark, "fixes": fixes,
-                        "path": d["path"], "where": where, "text": text, "home": d["system"],
-                        "systems": human.get("system") or ({d["system"]} | also) - {""},
-                        "jobs": human.get("job") or jobs, "human": bool(human),
-                        "exact": {x.lower() for x in EXACT.findall(full)}})
-        self.parts = [(0, Words(self.items))]                # (first piece, its words), the notes first, then a part per source
+                    self.items.append(_piece(NOTES, d["path"], where, text, _day(days, text), d["system"], {d["system"]}, names, human, mark, fixes))
+        self.parts = [(0, Words(self.items))]                # (first piece, its words): one part per file that pieces came from
         for path in records.files() if sources else []:
-            items, words = _source(path)
+            items, words = _source(path, names)
             self.parts.append((len(self.items), words))
             self.items += items
         self.len = np.concatenate([w.len for _, w in self.parts])
@@ -252,7 +261,6 @@ class Passages:
         self.trust = confidence.factors(confidence.load(), self.items) if confidence.ON else None
         self.vec = None                     # words answer at once; add_vectors() follows
         self.source = np.array([p["source"] for p in self.items])
-        self.shared = np.array([p["path"].startswith(SHARED) for p in self.items], bool)
         self.by_exact: dict[str, list[int]] = defaultdict(list)
         for i, p in enumerate(self.items):
             for x in p["exact"]:
@@ -263,9 +271,10 @@ class Passages:
 
     def _link(self) -> None:
         """Old pieces point at the text that is current: their mark's now=, or the note that corrects the record."""
-        files, keys = defaultdict(list), defaultdict(list)
+        files, keys = defaultdict(list), defaultdict(list)      # by whole path (now=), and by its last part (corrects:)
         for i, p in enumerate(self.items):
-            (files if p["source"] == NOTES else keys)[p["path"] if p["source"] == NOTES else p["path"].rpartition("/")[2].lower()].append(i)
+            files[p["path"]].append(i)
+            keys[p["path"].rpartition("/")[2].lower()].append(i)
         for i, p in enumerate(self.items):
             for key, f in p["fixes"]:
                 said, at = f.get("text", ""), keys.get(key, [])
@@ -332,81 +341,115 @@ class Passages:
                 rank[i] *= float(self.trust[i])
         return rank
 
-    def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
-             budget: int = 18000, per_file: int = 4, pages: int = PAGES, sizes: dict | None = None) -> dict:
-        """{"exact": [...], "shared": [...], "inside": [...], "outside": [...], "records": [...]}: whole passages, best first.
-
-        pages: how many shared pages to name. 0 when the caller names them itself: no list of their own then,
-        they are ranked with the other notes.
-        sizes: weights that split ROOM between the other sources. One not named counts 1, and 0 leaves it out."""
-        toks = lookup.words(situation)
-        scores = [self._bm25(toks)]
+    def scores(self, text: str) -> list:
+        out = [self._bm25(lookup.words(text))]
         if self.vec is not None:
-            scores.append(self.vec @ embed.load().query(situation))
-        shared = self.shared & (pages > 0)
+            out.append(self.vec @ embed.load().query(text))
+        return out
+
+    def systems(self, text: str, top: int = 10) -> dict:
+        """{system: (score, [paths])}: the systems that the best pieces of every category are tagged with, for these words."""
+        scores, out = self.scores(text), {}
+        for c in sorted(set(self.source.tolist())):
+            for i, r in self._ranked(scores, self.source == c).most_common(top):
+                tagged = self.items[i]["systems"] & self.names
+                for s in tagged:
+                    score, why = out.setdefault(s, [0.0, []])
+                    out[s][0] = score + r / len(tagged)
+                    if self.items[i]["path"] not in why:
+                        why.append(self.items[i]["path"])
+        return out
+
+    def unknown(self, text: str) -> list[str]:
+        """The words that no piece of any category holds."""
+        return [w for w in dict.fromkeys(lookup.words(text)) if not any(part.get(w) for _, part in self.parts)]
+
+    def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
+             budget: int = ROOM, per_file: int = PER_FILE, sizes: dict | None = None) -> dict:
+        """{"exact": [...], "<category>": [...], ...}: whole passages, best first; the categories in the order of their best match.
+
+        sizes: weights that split the room between the categories. One not named counts 1; 0 leaves it out. No category
+        has a weight of its own here: the caller says what it needs."""
+        scores = self.scores(situation)
         want = {s.lower() for s in systems if s}
-        mine = np.array([bool(want & p["systems"]) for p in self.items], bool) if want else None
-        rank = self._ranked(scores, (self.source == NOTES) & ~shared, mine)
-        common = self._ranked(scores, shared)
-        for i in rank:
-            if job and job in self.items[i]["jobs"]:
-                rank[i] *= 1.25
-        out = {"exact": [], "shared": [], "inside": [], "outside": [], "records": []}
-        left = {"exact": budget // 4, "shared": SHARED_BUDGET, "inside": budget // 2, "outside": budget // 4, "records": 0}
+        mine = np.array([not p["systems"] or bool(want & p["systems"]) for p in self.items], bool) if want else None
+        ranks = {}
+        for c in sorted(set(self.source.tolist())):
+            rank = self._ranked(scores, self.source == c, mine)
+            for i in rank:
+                if job and job in self.items[i]["jobs"]:
+                    rank[i] *= 1.25
+            if rank:
+                ranks[c] = rank
+        order = sorted(ranks, key=lambda c: (-max(ranks[c].values()), c))
+        out = {"exact": [], **{c: [] for c in order}}
+        left = {"mine": 0, "other": 0}
         files, used = Counter(), set()
 
-        def take(i: int, k: str) -> bool:
+        def take(i: int, k: str, room: str = "mine") -> bool:
             p = self.items[i]
             now = self.current(i, scores) if p["mark"] else None
             if now is not None and self.items[now]["id"] not in used:      # the current text first, at the old one's place
-                take(now, k)
+                take(now, k, room)
             size = len(p["text"]) + len(p["where"])
-            if p["id"] in have or p["id"] in used or files[p["path"]] >= per_file or size > left[k]:
+            if p["id"] in have or p["id"] in used or files[p["path"]] >= per_file or size > left[room]:
                 return False
-            left[k] -= size
+            left[room] -= size
             files[p["path"]] += 1
             used.add(p["id"])
-            out[k].append(p)
+            out.setdefault(self.items[i]["source"] if k != "exact" else k, []).append(p)
             return True
+
+        def fill(c: str, room: int) -> int:
+            """Give a category this much room; return what it did not use. Another system's pieces: a third at most."""
+            left["mine"], left["other"] = room, int(room * OTHER) if want else room
+            named = set()
+            for i, _ in ranks[c].most_common():           # beside a system's own words a page for every system always loses
+                if len(named) >= EVERY:
+                    break
+                if not self.items[i]["systems"] and self.items[i]["path"] not in named and take(i, c):
+                    named.add(self.items[i]["path"])
+            for i, _ in ranks[c].most_common():
+                if mine is None or mine[i]:
+                    take(i, c)
+                else:
+                    before = left["other"] = min(left["other"], left["mine"])
+                    take(i, c, "other")
+                    left["mine"] -= before - left["other"]
+            return left["mine"]
 
         asked = {x.lower() for x in EXACT.findall(situation)}
         hits = {i for x in asked for i in self.by_exact.get(x, ())}
-        # the record that is the ticket asked for, then notes, then records that only mention it
-        order = sorted(hits, key=lambda i: (self.items[i]["path"].rpartition("/")[2].lower() not in asked,
-                                            self.items[i]["source"] != NOTES, -rank[i] - common[i], i))
-        for i in order:
+        # the piece whose own name was asked for, then those that mention it, best first
+        left["mine"] = budget // 5
+        for i in sorted(hits, key=lambda i: (self.items[i]["path"].rpartition("/")[2].lower().removesuffix(".md") not in asked,
+                                             -ranks.get(self.items[i]["source"], {}).get(i, 0), i)):
             take(i, "exact")
-        named = set()
-        for i, _ in common.most_common():                 # the closest passage of each of the closest pages
-            if len(out["shared"]) >= pages:
-                break
-            if self.items[i]["path"] not in named and take(i, "shared"):
-                named.add(self.items[i]["path"])
-        for i, _ in rank.most_common():
-            take(i, "inside" if not want or want & self.items[i]["systems"] else "outside")
-        lists = []
-        for s in sorted(set(self.source.tolist()) - {NOTES}):
-            best = self._ranked(scores, self.source == s).most_common()
-            if best:
-                lists.append((best[0][1], s, iter([i for i, _ in best])))
-        lists.sort(key=lambda x: (-x[0], x[1]))
-        share = {s: (sizes or {}).get(s, 1) for _, s, _ in lists}
+        room = budget - budget // 5 + left["mine"]
+        share = {c: (sizes or {}).get(c, 1) for c in order}
         if not sum(share.values()):
             share = dict.fromkeys(share, 1)
-        for _, s, best in lists:
-            left["records"] = int(ROOM * share[s] / sum(share.values()))
-            for i in best:
-                take(i, "records")
-        return out
+        spare = sum(fill(c, int(room * share[c] / sum(share.values()))) for c in order if share[c])
+        for c in order:                                   # what one did not use, to the others, the best match first
+            if share[c] and spare > 0:
+                spare = fill(c, spare)
+        return {k: v for k, v in out.items() if v or k == "exact"}
 
 
-def fit(found: dict, size) -> None:
-    """Drop the weakest passages until size() is within LIMIT: first of other systems, then of other sources."""
-    while size() > LIMIT and len(found["outside"]) > 1:
-        found["outside"].pop()
-    while size() > LIMIT and len(found["records"]) > 1:       # the weakest of the source that holds the most
-        most = Counter(p["source"] for p in found["records"]).most_common(1)[0][0]
-        found["records"].pop(max(i for i, p in enumerate(found["records"]) if p["source"] == most))
+def other(p: dict, systems) -> bool:
+    """True if the piece is tagged, and for none of these systems."""
+    want = {s.lower() for s in systems if s}
+    return bool(want and p["systems"] and not want & p["systems"])
+
+
+def fit(found: dict, size, systems=()) -> None:
+    """Drop the weakest passages until size() is within LIMIT: from the category that holds the most, another system's first."""
+    while size() > LIMIT:
+        chars = {k: sum(len(p["text"]) + len(p["where"]) for p in v) for k, v in found.items() if k != "exact" and len(v) > 1}
+        if not chars:
+            break
+        v = found[max(chars, key=chars.get)]
+        v.pop(max((i for i, p in enumerate(v) if other(p, systems)), default=len(v) - 1))
 
 
 def _day(days: tuple | None, text: str) -> str:
@@ -425,25 +468,19 @@ def _state(p: dict) -> str:
     return ""
 
 
+HEAD = ("Each passage: [id], where it is from, then (path; date; systems | jobs). Only notes are reviewed; everything else is "
+        "what was written at the time: where it disagrees with a note, or you will act on it, check the source.")
+
+
 def show(found: dict, systems: list[str]) -> str:
-    """The passages as text, each with its id, file and tags."""
-    who = " or ".join(systems) or "any system"
-    heads = {"exact": "Exact matches (ticket, address, PV or code line you named)",
-             "shared": "Shared pages, for every system: the two closest, one passage of each. If one fits what comes next, "
-                       "read the whole page (get_note) before that step",
-             "inside": f"Closest in meaning, tagged {who}",
-             "outside": f"Closest in meaning, NOT tagged {who}: another system; check that it applies",
-             "records": "From other sources (fault reports, tickets, documents): what was written at the time, not reviewed. "
-                        "Where one disagrees with a note, or you will act on it, check the source"}
+    """The passages as text, each with its id, file and tags, in one form for every category."""
+    who = " or ".join(systems)
     out = []
-    for k, title in heads.items():
-        if found[k]:
-            out.append(f"## {title}")
-            for p in found[k]:
-                if p["source"] != NOTES:
-                    about = ", ".join(x for x in (p["source"], p["date"], ",".join(sorted(p["systems"]))) if x)
-                    out.append(f"### [{p['id']}] {p['where']}\n({about})\n{_state(p)}{p['text']}")
-                    continue
+    for k, ps in found.items():
+        if ps:
+            out.append("## Exact matches (ticket, address, PV or code line you named)" if k == "exact" else f"## {k}: closest in meaning")
+            for p in ps:
                 tags = ",".join(sorted(p["systems"])) + " | " + ",".join(sorted(p["jobs"])) + (" (set by a person)" if p["human"] else "")
-                out.append(f"### [{p['id']}] {p['where']}\n({p['path']}; {'written ' + p['date'] + '; ' if p['date'] else ''}{tags})\n{_state(p)}{p['text']}")
-    return "\n\n".join(out) or "Nothing found."
+                apart = f"**ANOTHER SYSTEM, not tagged {who}: check that it applies.**\n" if other(p, systems) else ""
+                out.append(f"### [{p['id']}] {p['where']}\n({p['path']}; {p['date'] or 'no date'}; {tags})\n{apart}{_state(p)}{p['text']}")
+    return HEAD + "\n\n" + "\n\n".join(out) if out else "Nothing found."
