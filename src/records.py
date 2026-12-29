@@ -29,11 +29,13 @@ def files() -> list[Path]:
 
 def about() -> str:
     """What each source holds, a line per source, for the tools' descriptions: {"<name>": "<text>"} in about.json
-    beside the files. Without it the names alone."""
-    try:
-        text = json.loads((Path(DIR) / "about.json").read_text())
-    except (OSError, ValueError):
-        text = {}
+    beside the files, in the release or put by hand (which goes first). Without it the names alone."""
+    text = {}
+    for d in (Path(os.environ.get("KB_DATA", "/data")) / "release", Path(DIR)):
+        try:
+            text.update(json.loads((d / "about.json").read_text()))
+        except (OSError, ValueError):
+            pass
     return "\n".join(f"      {n}: {text.get(n, '')}".rstrip(": ") for n in (p.name.split(".")[0] for p in files()))
 
 

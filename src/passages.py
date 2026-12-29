@@ -51,6 +51,9 @@ import numpy as np
 import records
 
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
+EVERY = 2                    # in each category, files that belong to every system (no system tag) that get one passage first
+PER_FILE = 6                 # passages one file or record may give to an answer. Measured 2026-12-28: 4 shows 213 of 339 points, 6 220, 12 221
+OTHER = 1 / 3                # the part of a category's room that another system's pieces may use
 DEEP = 200                   # pieces each of the two searches may put forward in each category
 LIMIT = 24000                # characters of one answer: Claude Code shows about 25k of a tool result
 ROOM = 22000                 # characters of passages in one answer, for all categories together
@@ -338,16 +341,36 @@ class Passages:
                 rank[i] *= float(self.trust[i])
         return rank
 
+    def scores(self, text: str) -> list:
+        out = [self._bm25(lookup.words(text))]
+        if self.vec is not None:
+            out.append(self.vec @ embed.load().query(text))
+        return out
+
+    def systems(self, text: str, top: int = 10) -> dict:
+        """{system: (score, [paths])}: the systems that the best pieces of every category are tagged with, for these words."""
+        scores, out = self.scores(text), {}
+        for c in sorted(set(self.source.tolist())):
+            for i, r in self._ranked(scores, self.source == c).most_common(top):
+                tagged = self.items[i]["systems"] & self.names
+                for s in tagged:
+                    score, why = out.setdefault(s, [0.0, []])
+                    out[s][0] = score + r / len(tagged)
+                    if self.items[i]["path"] not in why:
+                        why.append(self.items[i]["path"])
+        return out
+
+    def unknown(self, text: str) -> list[str]:
+        """The words that no piece of any category holds."""
+        return [w for w in dict.fromkeys(lookup.words(text)) if not any(part.get(w) for _, part in self.parts)]
+
     def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
-             budget: int = ROOM, per_file: int = 4, sizes: dict | None = None) -> dict:
+             budget: int = ROOM, per_file: int = PER_FILE, sizes: dict | None = None) -> dict:
         """{"exact": [...], "<category>": [...], ...}: whole passages, best first; the categories in the order of their best match.
 
         sizes: weights that split the room between the categories. One not named counts 1; 0 leaves it out. No category
         has a weight of its own here: the caller says what it needs."""
-        toks = lookup.words(situation)
-        scores = [self._bm25(toks)]
-        if self.vec is not None:
-            scores.append(self.vec @ embed.load().query(situation))
+        scores = self.scores(situation)
         want = {s.lower() for s in systems if s}
         mine = np.array([not p["systems"] or bool(want & p["systems"]) for p in self.items], bool) if want else None
         ranks = {}
@@ -379,7 +402,13 @@ class Passages:
 
         def fill(c: str, room: int) -> int:
             """Give a category this much room; return what it did not use. Another system's pieces: a third at most."""
-            left["mine"], left["other"] = room, room // 3 if want else room
+            left["mine"], left["other"] = room, int(room * OTHER) if want else room
+            named = set()
+            for i, _ in ranks[c].most_common():           # beside a system's own words a page for every system always loses
+                if len(named) >= EVERY:
+                    break
+                if not self.items[i]["systems"] and self.items[i]["path"] not in named and take(i, c):
+                    named.add(self.items[i]["path"])
             for i, _ in ranks[c].most_common():
                 if mine is None or mine[i]:
                     take(i, c)

@@ -73,21 +73,14 @@ def is_card(d: dict) -> bool:
     return d["meta"].get("kind") == "procedure" or "/proc-" in d["path"]
 
 
-def rank_systems(ix: lookup.Index, task: str, hits: list[dict]) -> list[dict]:
-    """Systems by how well their notes match, plus a bonus when the task names one."""
+def rank_systems(ps: passages.Passages, task: str) -> list[dict]:
+    """Systems by how well their pieces match, in every category alike, plus a bonus when the task names one."""
     typed = set(lookup.words(task))
     names = {b["system"]: {w for n in [b["system"], *b["folders"]] for w in [n.lower(), n.lower().replace("_", "-")]}
              for b in notes.briefings()}
-    score, why = {}, {}
-    seen: dict[str, int] = {}
-    for h in hits:
-        parts = h["path"][:-3].split("/")
-        s = parts[1] if parts[0] in ("briefings", "notes") else None
-        if s not in names:
-            continue
-        seen[s] = seen.get(s, 0) + 1
-        score[s] = score.get(s, 0) + h["score"] / 2 ** (seen[s] - 1)   # later hits count half as much each
-        why.setdefault(s, []).extend(w for w in h["matched"][:4] if w not in why.get(s, []))
+    got = {s: v for s, v in ps.systems(task).items() if s in names}
+    score = {s: v[0] for s, v in got.items()}
+    why = {s: [f"{len(v[1])} of the closest passages are its own, e.g. {', '.join(v[1][:2])}"] for s, v in got.items()}
     top = max(score.values(), default=1)
     for s, ns in names.items():
         named = ns & typed
@@ -114,13 +107,13 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
     hits = found["hits"]
     route = routing()
     kind = kind if kind in KIND_NAMES else kind_of(task, route["tickets"])
-    systems = rank_systems(ix, task, hits)
+    systems = rank_systems(ps, task)
     known = {b["system"]: b for b in notes.briefings()}
     asked = system.strip().lower()
     if asked and asked in known:
         systems = [{"system": asked, "score": float("inf"), "why": ["you named it"]}] + \
                   [s for s in systems if s["system"] != asked]
-    matched = bool(systems) and (found["match"] != "none" or systems[0]["why"][0].startswith(("named", "you")))
+    matched = bool(systems)
     main = systems[0]["system"] if matched else ""
     close = [s["system"] for s in systems[1:3] if s["score"] >= CLOSE * systems[0]["score"]] if matched else []
     docs = {d["path"]: d for d in ix.docs}
@@ -137,29 +130,21 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
         if rest:
             out.append(f"- Runners-up: {'; '.join(rest)}. Wrong system? Call again with system=<name>.")
     else:
-        near = [f"{h['path']} ({', '.join(h['matched'][:3])})" for h in hits[:3]]
-        out.append("- **No match: the KB has nothing that clearly fits this.** Say so to the user; do not fill the gap "
-                   "with a guess." + (f" Nearest, probably unrelated: {'; '.join(near)}." if near else ""))
+        out.append("- **No system matched: nothing that fits these words is tagged with a system.** What fits in any category "
+                   "is below; if it is thin, say so to the user and do not fill the gap with a guess.")
         out.append("- Try again with names from the system: a host, PV, IOC, error text or ticket key.")
-    if matched and found["match"] == "weak":
-        out.append("- The match is weak: check it is the right subject before relying on it.")
-    if found["unknown_words"]:
-        out.append(f"- Not in any note: {', '.join(found['unknown_words'][:10])}.")
+    if gone := ps.unknown(task):
+        out.append(f"- In no category of the KB: {', '.join(gone[:10])}.")
     for key in dict.fromkeys(k.upper() for k in TICKET.findall(task) if k.split("-")[0].upper() in route["tickets"]):
-        rx = re.compile(rf"\b{key}\b", re.I)
-        has = [d for d in ix.docs if rx.search(d["body"]) or rx.search(d["title"] + d["description"] + d["path"])]
-        has.sort(key=lambda d: (not rx.search(d["path"] + d["title"]), -len(rx.findall(d["body"]))))
-        out.append(f"- {key}: " + (f"in {', '.join(d['path'] for d in has[:5])}"
-                   + (f" and {len(has) - 5} more" if len(has) > 5 else "") if has else "**not in the KB**")
-                   + ". Read its status in Jira now; a status written in a note may be old.")
+        has = list(dict.fromkeys(ps.items[i]["path"] for i in ps.by_exact.get(key.lower(), ())))
+        has.sort(key=lambda p: key.lower() not in p.lower())
+        out.append(f"- {key}: " + (f"in {', '.join(has[:5])}" + (f" and {len(has) - 5} more" if len(has) > 5 else "") if has else "**not in the KB**")
+                   + ". Read its status in Jira now; a status written in the KB may be old.")
 
     first = [p for p, kinds, rx in route["read"] if p in docs and (kind in kinds or rx and rx.search(f"{task} {main}"))]
     if first:
         out += ["", "## Read before the first step (get_note)"]
         out += [f"- {p}: {docs[p]['description'][:200]}" for p in first]
-    if not matched:
-        return "\n".join(out), {"match": "none", "kind": kind, "system": "", "close": []}
-
     used, skipped = {f"briefings/{main}.md", *first}, []
     text = "\n".join(out)
 
@@ -171,14 +156,14 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
             skipped.append(f"{name} ({len(block) // 1000 + 1}k characters): {call}")
 
     # 1. Warnings, always whole.
-    for s in [main, *close]:
+    for s in [main, *close] if matched else []:
         got = [t for h, t in sections(f"briefings/{s}.md") if re.match(r"gotchas|do not touch", h, re.I)]
         body = "\n\n".join(re.sub(r"(?m)^## .*\n", "", t, count=1).strip() for t in got)
         text += f"\n\n## Warnings for {s} (complete)\n" + (body or "None written down. That is not the same as none.")
 
     # 2. A procedure card for this job, always whole: a cut step table is worse than none.
     byscore = [docs[h["path"]] for h in hits]
-    mine = [d for d in byscore if d["system"] == main] + [d for d in byscore if d["system"] in close] + \
+    mine = [] if not matched else [d for d in byscore if d["system"] == main] + [d for d in byscore if d["system"] in close] + \
            [d for d in ix.docs if d["system"] == main and d["path"] not in {h["path"] for h in hits}]
     cards = [d for d in mine if is_card(d)]
     for d in cards[:1]:
@@ -189,18 +174,19 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
     # 3. The passages closest to the situation, whole, whatever file they are in.
     job = job_of(task, kind)
     room = LIMIT - len(text) - 2500
-    found_p = ps.find(task, [main, *close], job, budget=min(passages.ROOM, max(8000, room)), sizes=sizes)
-    names = [d["path"] for d in ix.docs if d["system"] == main and d["path"] not in used]
+    who = [main, *close] if matched else []
+    found_p = ps.find(task, who, job, budget=min(passages.ROOM, max(8000, room)), sizes=sizes)
+    names = [d["path"] for d in ix.docs if matched and d["system"] == main and d["path"] not in used]
 
     def rest() -> str:
         ids = [p["id"] for k in found_p.values() for p in k]
-        return ("\n\n" + passages.show(found_p, [main, *close])
+        return ("\n\n" + passages.show(found_p, who)
                 + "\n\n## What to do next\nThese passages fit the situation as it is now. Each time the person reports something "
                 "new (a step done, an error, a different system) and before you say the job is finished, call find with what "
                 f"has happened so far in a few sentences, and have={','.join(ids)} so that you get only what is new. "
                 "Set sizes in each call to what you look for then."
-                + f"\n\n## Whole files on {main} (get_note)\n" + ", ".join(names))
+                + (f"\n\n## Whole files on {main} (get_note)\n" + ", ".join(names) if names else ""))
 
-    passages.fit(found_p, lambda: len(text) + len(rest()), [main, *close])
+    passages.fit(found_p, lambda: len(text) + len(rest()), who)
     text += rest()
-    return text, {"match": found["match"], "kind": kind, "job": job, "system": main, "close": close, "chars": len(text)}
+    return text, {"match": "system" if matched else "none", "kind": kind, "job": job, "system": main, "close": close, "chars": len(text)}

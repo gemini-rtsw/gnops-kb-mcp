@@ -62,8 +62,9 @@ src = tmp / "sources"
 src.mkdir()
 row = lambda k, t, **x: json.dumps({"key": k, "title": t, "text": "The detector crate stopped.", **x}) + "\n"  # noqa: E731
 (src / "faults.jsonl").write_text("".join(row(f"FLT-{i}", f"Crate stopped {i}", systems=["alpha"], created="2020-01-02") for i in range(100, 160))
-                                  + row("FLT-900", "Crate stopped at beta", systems=["beta"]) + "not json\n")
-(src / "docs.jsonl").write_text(row("crate.txt", "Crate manual"))
+                                  + row("FLT-900", "Crate stopped at beta", systems=["beta"])
+                                  + row("FLT-901", "Quokka relay burnt", systems=["gamma"]) + "not json\n")
+(src / "docs.jsonl").write_text(row("crate.txt", "Crate manual") + row("ABC-777", "Wombat upgrade"))
 records.DIR = str(src)
 before = P.find("the detector crate stopped", ["alpha"])
 P = passages.Passages(lookup.Index().docs)
@@ -80,7 +81,13 @@ assert 2000 < chars(small) <= 3000, "what the others don't use goes to the one t
 assert ids(P.find("what was FLT-123"), "exact")[0] == "faults/FLT-123", "a ticket key finds its record"
 p = next(p for p in P.items if p["path"] == "faults/FLT-100")
 assert p["systems"] == {"alpha"} and "fault" not in p["jobs"] and next(p for p in P.items if p["path"] == "docs/crate.txt")["systems"] == set(), "tagged like a note"
-assert apart(f, "faults", ["alpha"]) in ([], ["faults/FLT-900"]) and "faults/FLT-900" in apart(P.find("crate stopped at beta", ["alpha"]), "faults", ["alpha"]), "the system tag counts in every category"
+assert set(apart(f, "faults", ["alpha"])) <= {"faults/FLT-900", "faults/FLT-901"} and "faults/FLT-900" in apart(P.find("crate stopped at beta", ["alpha"]), "faults", ["alpha"]), "the system tag counts in every category"
+# start_task looks in every category: a system is matched, and a ticket is found, where only a record has it
+text, rec = start_task.start_task(lookup.Index(), P, "the quokka relay burnt, see ABC-777 and ABC-778")
+assert rec["system"] == "gamma" and "faults/FLT-901" in text and "No match" not in text, text
+assert "ABC-777: in docs/ABC-777" in text and "ABC-778: **not in the KB**" in text and "In no category of the KB: " in text, text
+text, rec = start_task.start_task(lookup.Index(), P, "wombat upgrade")
+assert rec["match"] == "none" and "docs/ABC-777" in text, "no system fits: what fits is still shown"
 shown = passages.show(f, ["alpha"])
 assert "(faults/FLT-100; 2020-01-02; alpha | " in shown and "(notes/alpha/reboot.md; " in shown and "## faults: closest in meaning" in shown, shown
 
