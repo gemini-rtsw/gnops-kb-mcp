@@ -54,6 +54,8 @@ token=""
 mode="${CORE_MODE:-}"        # full (default) or small, see README; kept across re-runs
 [ -z "$mode" ] && [ -f "$ENV_FILE" ] && mode="$(sed -n 's/^CORE_MODE=//p' "$ENV_FILE")"
 mode="${mode:-full}"
+keep=""                      # the search settings (KB_...) someone added to the file stay
+[ -f "$ENV_FILE" ] && keep="$(grep -E '^KB_[A-Z_]+=' "$ENV_FILE" || true)"
 [ -n "${GITHUB_TOKEN:-}" ] && token="$GITHUB_TOKEN"
 if [ -z "$token" ]; then
     [ -r /dev/tty ] || die "No terminal to ask for the token; set GITHUB_TOKEN and re-run."
@@ -88,6 +90,7 @@ NOTES_BRANCH=${NOTES_BRANCH:-main}
 GITHUB_TOKEN=$token
 REFRESH_SECONDS=300
 CORE_MODE=$mode
+$keep
 EOF
 )
 say "Settings in $ENV_FILE"

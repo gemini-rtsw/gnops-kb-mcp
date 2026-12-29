@@ -54,6 +54,14 @@ MAX_CORE = int(os.environ.get("CORE_MAX_CHARS", "200000"))
 # line per system, and start_task and find bring the rest. Needs a restart; without a CORE.md the
 # server stays on full. Going back is this one setting.
 CORE_MODE = os.environ.get("CORE_MODE", "full").strip().lower()
+
+
+def number(name: str, default: float) -> float:
+    """A setting that is a number and a switch in one: off is 0, on or not set is the default, else the number given."""
+    text = os.environ.get(name, "").strip().lower()
+    return 0 if text == "off" else default if text in ("", "on") else float(text)
+
+
 PATH_OK = re.compile(r"^(core/[a-z0-9][a-z0-9_-]*\.md|briefings/[a-z0-9][a-z0-9_-]*\.md|notes/[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9_.-]*\.md)$")
 
 # Rejected outright in proposals; the review is the second check.

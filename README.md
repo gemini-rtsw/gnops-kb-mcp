@@ -52,7 +52,7 @@ line per system, and asks for the rest:
 | MCP | What it does |
 |---|---|
 | `start_task(task)` | first call for a task: names the system it matched and the runners-up, gives that system's warnings in full, a procedure card if there is one (`kind: procedure` in the note's header), what to read before the first step, and the passages closest to the task. Says "No match" when the KB has nothing |
-| `find(situation, system, job, have, sizes)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning from each category (notes, fault reports, tickets, documents ...; rare words and vectors, merged). Every category is loaded, ranked, sized and shown the same way. A passage of another system than the ones named is marked as such and gets at most a third of its category's room. `have` lists passage ids the session already holds; `sizes` splits the one room between the categories, the notes included, e.g. `notes=4,faults=2,jira=1`. `sizes` is required in `find` and `start_task`: the session chooses in every call and the server has no split of its own; a call without it is refused with the list of categories |
+| `find(situation, system, job, have, step, sizes)` | replaces `search_notes`; for use all through a job. Returns whole passages: exact matches first (ticket, address, PV, `file:line`), then the closest in meaning from each category (notes, fault reports, tickets, documents ...; rare words and vectors, merged). Every category is loaded, ranked, sized and shown the same way. A passage of another system than the ones named is marked as such and gets at most a third of its category's room. `have` lists passage ids the session already holds; `sizes` splits the one room between the categories, the notes included, e.g. `notes=4,faults=2,jira=1`. `sizes` is required in `find` and `start_task`: the session chooses in every call and the server has no split of its own; a call without it is refused with the list of categories |
 | `save_correction(passage, wrong, right, why, their_yes)` | when the person says something in the KB is wrong, the session asks "Can I save the correction?", and only their yes gets here. Proposes the current fact for review, with the old text kept under it, marked. `KB_ASK=off` turns the ask and the tool off |
 
 - **Turn on:** set `CORE_MODE=small` and restart. **Turn off:** `full`, restart.
@@ -84,8 +84,25 @@ line per system, and asks for the rest:
   sources is built first (minutes, then kept on disk); until then every answer says what was not searched,
   and `/health` says `"search": "loading"`. To avoid the gap, build it while the old version still
   serves: `python server.py --index` with the new image and the same `/data` (install.sh does).
+- **Searching in steps** (`src/start_task.py`, on, `KB_FOLLOW=off`): a first search (`start_task`, or
+  `find` with `step` 0) returns 8,000 characters of passages and ends by asking for a follow-up;
+  the session writes it from what it has just read and passes `step` 1, then 2, each 5,500
+  characters. A session is told, not forced: `usage.jsonl` has the `step` of every `find`. Off: every search is one
+  full answer of up to 22,000 characters and nothing is asked for.
 - **Confidence** (`src/confidence.py`, off, `KB_CONFIDENCE=on`): passages a person reported wrong
   rank lower until they are corrected.
+- **Settings of the search**, all environment variables of the container, read at start. Each
+  switch takes `on` or `off`; the ones with a number also take the number.
+
+  | Setting | Default | What it does |
+  |---|---|---|
+  | `KB_FOLLOW` | `on` (2) | follow-up searches asked for after each first search; `off`: none |
+  | `KB_FIRST` | 8000 | characters of passages in a first search, with follow-ups on |
+  | `KB_MORE` | 5500 | characters of passages in each follow-up |
+  | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
+  | `KB_ASK` | `on` | sessions ask "Can I save the correction?"; `off` also removes `save_correction` |
+
+  `install.sh` keeps the `KB_` lines of the settings file when it is run again.
 - **Ready-made data** (`src/release.py`): the notes repo has a release, `kb-data`, with
   the vectors and the other sources. The server gets it at the first start and looks
   for newer files at every refresh, with the token that clones the notes. The notes
