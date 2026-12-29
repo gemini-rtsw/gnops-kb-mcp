@@ -363,6 +363,8 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
          system: str = Field("", description="tag filter: one or more systems, comma separated, e.g. ted or ted,ag"),
          job: str = Field("", description="tag to favour: " + ", ".join(passages.JOBS)),
          have: str = Field("", description="ids of passages you already have, comma separated"),
+         step: int = Field(0, description="0: a new search. 1, 2 ...: the follow-up search that the answer before "
+                                          "told you to make. Leave it at 0 when no answer asks for one"),
          sizes: str = SIZES) -> str:
     """What the team knows that fits the situation now. Use it all through a job, not only at the start.
 
@@ -371,20 +373,21 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
     then the closest in meaning from each category (notes, fault reports, tickets, documents ...), each
     with its path, date and systems. A passage of another system than the ones you asked for is marked as such.
     """
-    _gate(ctx, core_key, "find", query=situation, system=system, job=job, sizes=sizes)
+    _gate(ctx, core_key, "find", query=situation, system=system, job=job, sizes=sizes, step=step)
     chosen = _sizes(sizes)
     _wait_ready()
     ids = {x.strip() for x in have.split(",") if x.strip()}
     systems = [x.strip().lower() for x in system.split(",") if x.strip()]
     unknown = [x for x in systems if x not in _passages.names]
     systems = [x for x in systems if x in _passages.names]
-    got = _passages.find(situation, systems, job.strip().lower(), ids, sizes=chosen)
+    got = _passages.find(situation, systems, job.strip().lower(), ids, budget=tasks.room(step), sizes=chosen)
+    tail = tasks.again(max(step, 0), sorted(ids | {p["id"] for v in got.values() for p in v}))
     missing = _index.search(situation, 1)
     head = f"No briefing for {', '.join(unknown)}; that filter was ignored.\n\n" if unknown else ""
     if missing["unknown_words"]:
         head += f"In no note: {', '.join(missing['unknown_words'][:10])}.\n\n"
-    passages.fit(got, lambda: len(head) + len(passages.show(got, systems)), systems)
-    return _gap + head + passages.show(got, systems) + (correction.ASK if correction.ON else "")
+    passages.fit(got, lambda: len(head) + len(passages.show(got, systems)) + len(tail), systems)
+    return _gap + head + passages.show(got, systems) + tail + (correction.ASK if correction.ON else "")
 
 
 def search_notes(ctx: Context, query: str, core_key: str = KEY, limit: int = 10) -> list[dict]:
@@ -450,6 +453,9 @@ def set_mode() -> None:
         print("CORE_MODE=small, but the notes have no CORE.md: serving the full core", flush=True)
     for tool in (start_task, find, *([save_correction] if correction.ON else [])) if SMALL else (search_notes,):
         if tool in (start_task, find) and (about := records.about()):
+            if tool is find and tasks.FOLLOW:
+                tool.__doc__ += ("\n    Searching goes in steps: a first search (step 0, also start_task), then smaller follow-ups, each "
+                                 "written from what the one before returned. Every answer ends with what to do next.\n")
             tool.__doc__ += "\n    The categories, for sizes:\n" + "\n".join(sorted([f"      {passages.NOTES}: the team's notes, briefings and shared pages; reviewed", *about.splitlines()])) + "\n"
         mcp.tool()(tool)
 

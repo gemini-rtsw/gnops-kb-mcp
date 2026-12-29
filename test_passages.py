@@ -46,6 +46,16 @@ assert notes.small() and notes.core_sections()[0] == "# Short core", "the header
 text, rec = start_task.start_task(lookup.Index(), P, "alpha work for ABC-123")
 assert rec["kind"] == "tr" and rec["system"] == "alpha" and "- core/steps.md:" in text and "ABC-123: **not in the KB**" in text, text
 assert "alpha is an instrument." in text, "warnings are always shown"
+# searching in steps: every first answer asks for the follow-ups, the last one closes them
+assert "follow-up 1 of 2, required" in text and "step=1 and have=" in text, "start_task asks for the first follow-up"
+assert "step=2 and have=a,b" in start_task.again(1, ["a", "b"]) and "Follow-ups done" in start_task.again(2, ["a"])
+assert (start_task.room(0), start_task.room(1)) == (start_task.FIRST, start_task.MORE) == (8000, 5500), "the sizes of the steps"
+start_task.FOLLOW = 0                                                  # KB_FOLLOW=off: one full answer, nothing asked for
+off, _ = start_task.start_task(lookup.Index(), P, "alpha work for ABC-123")
+assert "follow-up" not in off and "## What to do next" in off and not start_task.again(0, ["a"]) and start_task.room(1) == passages.ROOM
+start_task.FOLLOW = 2
+os.environ |= {"KB_X": "off", "KB_Y": "on", "KB_Z": "3"}
+assert [notes.number(n, 7) for n in ("KB_X", "KB_Y", "KB_Z", "KB_NONE")] == [0, 7, 3, 7], "a number and a switch in one"
 
 # pages for every system (core/) are notes like the others: no list of their own, no system tag, so never another system's
 (tmp / "notes/core/moving.md").write_text("---\ntitle: Moving house\ndescription: x\n---\n## Order\nPack the boxes, then book the van.\n")

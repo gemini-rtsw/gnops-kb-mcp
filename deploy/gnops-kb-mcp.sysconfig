@@ -21,5 +21,13 @@ GITHUB_TOKEN=
 CORE_MODE=full
 # With the small core, sessions ask "Can I save the correction?" when the person corrects something. off: they don't.
 KB_ASK=on
+# Searching in steps: a first search returns a small answer and asks the session for follow-up searches, which it
+# writes from what it has just read. on (2 follow-ups), a number, or off: every search is one full answer.
+KB_FOLLOW=on
+# Characters of passages in a first search and in each follow-up, with KB_FOLLOW on.
+KB_FIRST=8000
+KB_MORE=5500
+# on: passages a person reported wrong rank lower until they are corrected.
+KB_CONFIDENCE=off
 # How often to pick up merged changes, in seconds.
 REFRESH_SECONDS=300
