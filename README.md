@@ -96,6 +96,22 @@ line per system, and asks for the rest:
   category out. Off: the session's weights stand exactly as given.
 - **Confidence** (`src/confidence.py`, off, `KB_CONFIDENCE=on`): passages a person reported wrong
   rank lower until they are corrected.
+- **Scratch pad** (`src/pad.py`, `src/pad_tools.py`, on, `KB_PAD=off`): short-term memory that all sessions of one person
+  share, in `$KB_DATA/pad.sqlite` of the server they run. Private to them: not in git, never in the search results. An entry is
+  a plain piece of text: a finding, an idea, what the person said, work under way.
+  - *Reading:* it comes with the core (at most 4,000 characters), then a notice of at most 300 after an answer when
+    something changed, 12,000 in all per reading of the core. The answers themselves are not shortened. `pad` shows more.
+  - *Writing:* `pad_write`, and the field `share` in `start_task` and `find`. The tool list calls it required; a call
+    without it is answered all the same, with a line that asks for it, because a client may still hold a tool list from before
+    the field. Text that is only category sizes is not written.
+  - *No decisions:* a text that says a person approved or decided something is refused, unless it quotes their words.
+    That is a check of the wording; it can't tell a false quote.
+  - *Into the KB:* `pad_distill` gives a session the oldest entries, after the person's yes. `submit_notes(pad_entries=...)` ties them
+    to a proposal, which must tag what came from them `from=scratch-pad`; results show the tag. An entry
+    leaves when that proposal is merged, or when a session clears it with a reason; never by age.
+  - Logins are refused by pattern, which a password in plain words can pass.
+  - The last core key fragment is 6 characters longer: that part is the session's own and tells the server what it has seen.
+  - Off: the tools, fields and texts are gone and the entries stay in the file for when it is on again.
 - **Settings of the search**, all environment variables of the container, read at start. Each
   switch takes `on` or `off`; the ones with a number also take the number.
 
@@ -105,6 +121,7 @@ line per system, and asks for the rest:
   | `KB_FIRST` | 8000 | characters of passages in a first search, with follow-ups on |
   | `KB_MORE` | 5500 | characters of passages in each follow-up |
   | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
+  | `KB_PAD` | `on` | the scratch pad; `off` removes its tools, fields and texts |
   | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
   | `KB_ASK` | `on` | sessions ask "Can I save the correction?"; `off` also removes `save_correction` |
 
@@ -124,7 +141,8 @@ line per system, and asks for the rest:
 - **Tags** are guessed: the system from the folder and the names in the text, the
   job from its words. A person overrides them in a note's header,
   `tags: job=reboot; system=ted,ag`, or for one section with
-  `<!-- tags: job=reboot; system=ted,ag -->` under its heading.
+  `<!-- tags: job=reboot; system=ted,ag -->` under its heading. `from=scratch-pad` in the same place says
+  where a text came from; it is shown with the passage and changes nothing in the search.
 
 The notes checkout follows the remote every `REFRESH_SECONDS`; the core and the
 instructions are rebuilt then, so a merged note reaches new sessions within one

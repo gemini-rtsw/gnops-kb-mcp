@@ -30,6 +30,8 @@ KB_MORE=5500
 # Room by match: a category that matches the situation badly gives room to those that match it well.
 # on (strength 8), a number, or off: the sizes a session chose stand exactly as given.
 KB_MATCH=on
+# The scratch pad: short-term memory that all sessions using this server share. For a server of one person: off if several use it.
+KB_PAD=on
 # on: passages a person reported wrong rank lower until they are corrected.
 KB_CONFIDENCE=off
 # How often to pick up merged changes, in seconds.

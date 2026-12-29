@@ -34,6 +34,7 @@ import json
 import os
 import re
 import socket
+import sys
 import threading
 import time
 
@@ -48,6 +49,8 @@ import confidence
 import correction
 import lookup
 import notes
+import pad
+import pad_tools
 import passages
 import records
 import release
@@ -77,7 +80,7 @@ def core_order() -> str:
             "gets, chosen by you for what you look for then. Do this in every session, even when the task looks small. The core is the team's "
             "working agreement: what you may and may not do on production, and how the user works with "
             "you. When the subject changes, call start_task again. After your context is compacted or "
-            "cleared, read the core and call start_task again."
+            "cleared, read the core and call start_task again." + (pad_tools.ORDER if pad.ON else "")
         )
     return (
         f"MANDATORY, before your first reply and before any other tool call: call gnops-kb "
@@ -88,7 +91,7 @@ def core_order() -> str:
         "(core_key). Do this in every session, even when the task looks small or unrelated: the "
         "core is the team's working agreement (what you may and may not do on production, and how "
         "the user works with you) and the knowledge you need to work at expert level. After your "
-        "context is compacted or cleared, read it again."
+        "context is compacted or cleared, read it again." + (pad_tools.ORDER if pad.ON else "")
     )
 
 
@@ -220,8 +223,16 @@ def _core(version: str = "") -> tuple[str, dict | None]:
 
 
 def _valid(key: str) -> bool:
+    key = key.strip().lower()
     with _lock:
-        return key.strip().lower() in {c["key"] for c in _cores.values()}
+        return bool({key, key[:-pad.TAG]} & {c["key"] for c in _cores.values()})
+
+
+def _tag(key: str) -> str:
+    """The part of a key that belongs to one reading of the core (pad.py); empty for a key without it."""
+    key = key.strip().lower()
+    with _lock:
+        return "" if key in {c["key"] for c in _cores.values()} else key[-pad.TAG:]
 
 
 def _require_core(core_key: str) -> None:
@@ -286,12 +297,16 @@ def get_core(ctx: Context, part: int = 1,
     n = len(parts)
     if not 1 <= part <= n:
         raise ToolError(f"part must be 1-{n}")
-    frag = _fragments(v, n)[part - 1]
+    frag, board = _fragments(v, n)[part - 1], ""
+    if pad.ON and part == n:              # with the last part the scratch pad, and a key of this session's own
+        tag = pad.new_tag()
+        board = pad_tools.with_core(tag, passages.LIMIT - len(parts[part - 1]))
+        frag += tag
     nxt = (f'Now call get_core(part={part + 1}, version="{v}").' if part < n else
            f"That was the last part. Your core key is the {n} fragments joined with '-' in part order "
            "(part 1's first); pass it as core_key to every other gnops-kb tool. Follow the working "
            "agreement for the rest of this session.")
-    return (f"[gnops-kb core version {v}, part {part} of {n}]\n\n{parts[part - 1]}\n\n"
+    return (f"[gnops-kb core version {v}, part {part} of {n}]\n\n{parts[part - 1]}\n\n{board}"
             f"[End of part {part} of {n}. Core key fragment {part}: {frag}. {nxt}]")
 
 
@@ -327,9 +342,19 @@ SIZES = Field(description="REQUIRED in every call: how to split the room of the 
                           "description. Choose again when what you look for changes")
 
 
+def _known() -> list[str]:
+    return sorted({passages.NOTES, *(p.name.split(".")[0] for p in records.files())})
+
+
+def only_sizes(text: str) -> bool:
+    """Nothing but weights of the categories, e.g. faults=4,logs=2."""
+    names = "|".join(map(re.escape, _known()))
+    return bool(re.fullmatch(rf"\W*(sizes\W+)?((?:{names})\s*[=:]\s*\d+(\.\d+)?\W*)+", text, re.I))
+
+
 def _sizes(text: str) -> dict:
     """The weights a session chose, or a refusal that names the categories: the server has no split of its own."""
-    known = sorted({passages.NOTES, *(p.name.split(".")[0] for p in records.files())})
+    known = _known()
     got = {k: v for k, v in passages.weights(text).items() if k in known}
     if not got:
         raise ValueError(f"Set sizes: a weight for each category you want, for what you look for now, e.g. "
@@ -457,7 +482,15 @@ def set_mode() -> None:
                 tool.__doc__ += ("\n    Searching goes in steps: a first search (step 0, also start_task), then smaller follow-ups, each "
                                  "written from what the one before returned. Every answer ends with what to do next.\n")
             tool.__doc__ += "\n    The categories, for sizes:\n" + "\n".join(sorted([f"      {passages.NOTES}: the team's notes, briefings and shared pages; reviewed", *about.splitlines()])) + "\n"
-        mcp.tool()(tool)
+        mcp.tool()(pad_tools.sharing(sys.modules[__name__], tool) if pad.ON and tool in (start_task, find) else tool)
+    if pad.ON:
+        for tool in (start_task, find) if SMALL else ():
+            pad_tools.ask_for_it(mcp._tool_manager.get_tool(tool.__name__))
+        for tool, wrap in ((get_note, pad_tools.telling), (submit_notes, pad_tools.covering)):
+            mcp.remove_tool(tool.__name__)
+            mcp.tool()(wrap(sys.modules[__name__], tool))
+        for tool in pad_tools.own(sys.modules[__name__]):
+            mcp.tool()(tool)
 
 
 @mcp.tool()
@@ -630,6 +663,12 @@ def refresher() -> None:
             reindex()
         except Exception as e:  # one bad note must not stop later refreshes
             print(f"reload failed: {e}", flush=True)
+        if pad.ON:
+            try:
+                if gone := pad.settle(notes.proposal_state):
+                    print(f"pad: merged into the notes and cleared: {', '.join(gone)}", flush=True)
+            except Exception as e:      # noqa: BLE001  not reachable: they stay on the pad until it is
+                print(f"pad not settled: {e}", flush=True)
 
 
 if __name__ == "__main__":
