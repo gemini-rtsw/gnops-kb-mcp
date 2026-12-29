@@ -90,7 +90,11 @@ line per system, and asks for the rest:
   the vectors and the other sources. The server gets it at the first start and looks
   for newer files at every refresh, with the token that clones the notes. The notes
   repo's pipeline makes the vectors on each merge (`src/build_vectors.py`). Without the
-  release the server embeds what is missing itself. A source can also be put by hand
+  release the server embeds what is missing itself. Before a vectors file is used, the model's
+  stamp in it, its shape and a sample of its texts, embedded again, must fit this model
+  (`src/embed.py`). A server refuses a file that fails, says so in its log and in `/health`
+  (`"vectors": "refused"`) and embeds the texts itself; the pipeline stops and leaves the
+  release as it was. A few wrong vectors in a good file can slip through. A source can also be put by hand
   in `$KB_DATA/sources`; it then goes before the release's file of that name. Clean out
   secrets and personal details before a file goes in: every reader of the notes repo
   can read it.
@@ -151,6 +155,7 @@ docker run --rm --network host -v /tmp/kb:/data gnops-kb-mcp:dev   # local-only 
 python test_passages.py                                   # tags, exact lookup, routing, fallback
 KB_DATA=<dir with notes/> python check_start_task.py      # no warning is ever dropped
 python test_release.py                                     # the release download, no network
+python test_vectors.py                                     # vectors of another model are refused
 python test_correction.py; python test_confidence.py      # what a correction does to a note; reports follow the words
 python test_start.py                                       # an answer given while sources still load says so
 python test_client.py http://localhost:8002/mcp            # --submit: also a real test proposal (test servers only)
