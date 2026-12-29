@@ -28,4 +28,16 @@ seen.clear()
 server._passages, server._indexed = None, ""                          # the next start: the index was kept
 server.reindex()
 assert "by words only" in seen[0][0] and seen[0][1] and server._gap == ""
+
+# sizes: the session chooses in every call; the server has no split of its own
+assert server._sizes("faults=4, notes=1, nosuch=3") == {"faults": 4, "notes": 1}
+for none in ("", "nosuch=3", "more faults please"):
+    try:
+        server._sizes(none)
+        raise SystemExit(f"a call without sizes was let through: {none!r}")
+    except ValueError as e:
+        assert "faults, notes" in str(e), e
+import inspect  # noqa: E402
+for tool in (server.start_task, server.find):
+    assert inspect.signature(tool).parameters["sizes"].default.is_required(), "sizes can't be left out"
 print("ok")

@@ -319,11 +319,22 @@ def get_briefing(ctx: Context, system: str, core_key: str = KEY) -> str:
     return _briefing(system) + notes.stamp(f"briefings/{system}.md")
 
 
-SIZES = Field("", description="how to split the room between the categories (notes and every other source): a weight "
-                              "for each, e.g. notes=4,faults=4,jira=0. Raise the ones likely to hold the answer, 0 leaves "
-                              "one out; the total stays the same. Set it in each call to fit what you look for. One you "
-                              "don't name counts 1" + (f", but for this server's setting: {os.environ['KB_SIZES']}"
-                                                       if os.environ.get("KB_SIZES") else ""))
+SIZES = Field(description="REQUIRED in every call: how to split the room of the answer between the categories, for what "
+                          "you need now. A weight for each category, e.g. faults=4,logs=2,notes=2,jira=0: raise the ones "
+                          "likely to hold the answer, 0 leaves one out, one you don't name counts 1; the total stays the "
+                          "same. The server favours no category: what each holds is listed in this tool's "
+                          "description. Choose again when what you look for changes")
+
+
+def _sizes(text: str) -> dict:
+    """The weights a session chose, or a refusal that names the categories: the server has no split of its own."""
+    known = sorted({passages.NOTES, *(p.name.split(".")[0] for p in records.files())})
+    got = {k: v for k, v in passages.weights(text).items() if k in known}
+    if not got:
+        raise ValueError(f"Set sizes: a weight for each category you want, for what you look for now, e.g. "
+                         f"{known[0]}=4,{known[-1]}=1. The categories: {', '.join(known)}. One you don't name counts 1, 0 leaves "
+                         "it out. The server does not choose for you.")
+    return got
 
 
 def start_task(ctx: Context, task: str, core_key: str = KEY,
@@ -342,7 +353,7 @@ def start_task(ctx: Context, task: str, core_key: str = KEY,
     if not _valid(core_key):
         _gate(ctx, core_key, "start_task", task=task)     # logs the refusal and raises
     _wait_ready()
-    text, rec = tasks.start_task(_index, _passages, task, kind.strip().lower(), system, passages.weights(sizes))
+    text, rec = tasks.start_task(_index, _passages, task, kind.strip().lower(), system, _sizes(sizes))
     _log(ctx, "start_task", task=task, sizes=sizes, **rec)
     return _gap + text + (correction.ASK if correction.ON else "")
 
@@ -360,12 +371,13 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
     with its path, date and systems. A passage of another system than the ones you asked for is marked as such.
     """
     _gate(ctx, core_key, "find", query=situation, system=system, job=job, sizes=sizes)
+    chosen = _sizes(sizes)
     _wait_ready()
     ids = {x.strip() for x in have.split(",") if x.strip()}
     systems = [x.strip().lower() for x in system.split(",") if x.strip()]
     unknown = [x for x in systems if x not in _passages.names]
     systems = [x for x in systems if x in _passages.names]
-    got = _passages.find(situation, systems, job.strip().lower(), ids, sizes=passages.weights(sizes))
+    got = _passages.find(situation, systems, job.strip().lower(), ids, sizes=chosen)
     missing = _index.search(situation, 1)
     head = f"No briefing for {', '.join(unknown)}; that filter was ignored.\n\n" if unknown else ""
     if missing["unknown_words"]:
@@ -437,7 +449,7 @@ def set_mode() -> None:
         print("CORE_MODE=small, but the notes have no CORE.md: serving the full core", flush=True)
     for tool in (start_task, find, *([save_correction] if correction.ON else [])) if SMALL else (search_notes,):
         if tool in (start_task, find) and (about := records.about()):
-            tool.__doc__ += f"\n    The categories, for sizes:\n      {passages.NOTES}: the team's notes, briefings and shared pages; reviewed\n{about}\n"
+            tool.__doc__ += "\n    The categories, for sizes:\n" + "\n".join(sorted([f"      {passages.NOTES}: the team's notes, briefings and shared pages; reviewed", *about.splitlines()])) + "\n"
         mcp.tool()(tool)
 
 

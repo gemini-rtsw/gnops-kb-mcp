@@ -31,6 +31,7 @@ find():
            system's pieces get at most a third of the category's room and are named as such
   room     one room for an answer, split between the categories evenly or by the weights the caller gives (sizes),
            so a category of any size cannot push another out, and more categories never make an answer longer.
+           The session sets the weights in every call, for what it needs then; the tools refuse a call without them.
            What a category does not use goes to the others
 """
 
@@ -88,9 +89,6 @@ def _tags(text: str) -> dict:
 def weights(text: str) -> dict:
     """faults=4, jira=1 -> {"faults": 4.0, "jira": 1.0}; anything else in the text is left out."""
     return {k.lower(): float(v) for k, v in re.findall(r"([\w-]+)\s*[=:]\s*(\d+(?:\.\d+)?)", text)}
-
-
-DEFAULT = weights(os.environ.get("KB_SIZES", ""))     # the categories' weights when the caller names none, e.g. notes=2,faults=1; unnamed count 1
 
 
 def _fields(text: str) -> dict:
@@ -344,7 +342,8 @@ class Passages:
              budget: int = ROOM, per_file: int = 4, sizes: dict | None = None) -> dict:
         """{"exact": [...], "<category>": [...], ...}: whole passages, best first; the categories in the order of their best match.
 
-        sizes: weights that split the room between the categories. One not named counts as in DEFAULT, or 1; 0 leaves it out."""
+        sizes: weights that split the room between the categories. One not named counts 1; 0 leaves it out. No category
+        has a weight of its own here: the caller says what it needs."""
         toks = lookup.words(situation)
         scores = [self._bm25(toks)]
         if self.vec is not None:
@@ -398,7 +397,7 @@ class Passages:
                                              -ranks.get(self.items[i]["source"], {}).get(i, 0), i)):
             take(i, "exact")
         room = budget - budget // 5 + left["mine"]
-        share = {c: (sizes or {}).get(c, DEFAULT.get(c, 1)) for c in order}
+        share = {c: (sizes or {}).get(c, 1) for c in order}
         if not sum(share.values()):
             share = dict.fromkeys(share, 1)
         spare = sum(fill(c, int(room * share[c] / sum(share.values()))) for c in order if share[c])
