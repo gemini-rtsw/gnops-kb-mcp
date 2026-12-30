@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 os.environ["KB_DATA"] = tempfile.mkdtemp()
@@ -64,6 +65,53 @@ assert again.made == 0, "kept over a restart"
 broken = Fake()
 broken.passages(texts, source)
 assert broken.made == 400, "files that don't belong together are made again"
+
+# two processes: neither loses what the other wrote, a reader keeps its file, a dead writer holds nobody up
+multi.CACHE, multi.SAVE = multi.CACHE.parent / "two", 20
+
+
+def beside(work) -> int:
+    if not (pid := os.fork()):
+        try:
+            work()
+        except BaseException as e:  # noqa: BLE001
+            print("the other process:", repr(e), flush=True)
+            os._exit(1)
+        os._exit(0)
+    return pid
+
+
+def fill(a, b):
+    time.sleep(max(0, start - time.time()))
+    Fake().passages(texts[a:b], source[a:b])
+
+
+start = time.time() + 1
+kids = [beside(lambda a=a: fill(a, a + 200)) for a in (0, 100, 200)]
+assert not any([os.waitpid(p, 0)[1] for p in kids]), "all of them end well"
+m = Fake()
+k = m.passages(texts, source)
+assert m.made == 0 and len(m.keys) == 400 and len(m.rows) == m.count.sum() == (multi.CACHE / "fake.i8").stat().st_size // multi.WIDE
+want = exact(m, m.query("3 question"), texts)
+best = np.argsort(-want)[:10]
+assert np.allclose(m.scores("3 question", k)[best], want[best], atol=1e-3), "every vector lies where the list says"
+assert exact(m, topic[4:5].astype("float32"), [texts[4]])[0] > 0.5 * np.linalg.norm(topic[4]), "and is the passage's own"
+(multi.CACHE / "fake.npz").write_bytes(b"")
+Fake().passages(texts[:40], source[:40])
+assert np.allclose(exact(m, m.query("3 question"), texts), want), "started over beside a reader: the reader still has all"
+
+
+def die():
+    with Fake()._writing():
+        os.kill(os.getpid(), 9)
+
+
+os.waitpid(beside(die), 0)
+assert len(Fake().passages(texts[:60], source[:60])["place"]) == 60, "a dead writer's lock is free"
+multi.WAIT = 0.3
+with m._writing():
+    pid = beside(lambda: Fake().passages(texts[300:310], source[300:310]))
+    assert os.waitpid(pid, 0)[1], "gives up after WAIT"
 
 # one ranking: the minimum per bucket, the return size, and a smaller answer
 doc = [{"path": f"s{n}/{i}.md", "text": f"chiller pump number {i} stopped " + "word " * 90} for n in range(3) for i in range(40)]
