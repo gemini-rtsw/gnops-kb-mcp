@@ -405,7 +405,7 @@ def find(ctx: Context, situation: str, core_key: str = KEY,
     systems = [x.strip().lower() for x in system.split(",") if x.strip()]
     unknown = [x for x in systems if x not in _passages.names]
     systems = [x for x in systems if x in _passages.names]
-    got = _passages.find(situation, systems, job.strip().lower(), ids, budget=tasks.room(step), sizes=chosen)
+    got = _passages.find(situation, systems, job.strip().lower(), ids, budget=tasks.room(step), sizes=chosen, count=tasks.chunks(step))
     tail = tasks.again(max(step, 0), sorted(ids | {p["id"] for v in got.values() for p in v}))
     missing = _index.search(situation, 1)
     head = f"No briefing for {', '.join(unknown)}; that filter was ignored.\n\n" if unknown else ""

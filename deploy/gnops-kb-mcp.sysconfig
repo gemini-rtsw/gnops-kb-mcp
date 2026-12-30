@@ -39,10 +39,20 @@ KB_ONE_RANKING=off
 #    adds less. Down: cheaper, and answers get cut off. Tested with 16000. The whole answer, warnings included, may
 #    have KB_LIMIT characters.
 KB_LIMIT=24000
+#    With follow-ups off (KB_FOLLOW), a search returns up to this many characters instead of KB_FIRST.
+KB_ROOM=22000
+#    Or by number of passages: KB_CHUNKS in a first search and KB_MORE_CHUNKS in a follow-up, each passage whole and none
+#    left out for being long; KB_BUCKET_CHUNKS of them for each bucket. A passage is about 640 characters, those a search
+#    finds about 840. KB_CHUNKS=0: by characters. KB_CAP is only a safety net, in characters: at the cap the search stops.
+#    Claude Code gave results of 48,500 characters whole and put those of 63,000 in a file (December 2026).
+KB_CHUNKS=0
+KB_MORE_CHUNKS=8
+KB_BUCKET_CHUNKS=1
+KB_CAP=45000
 # 2. Number of buckets. Up: more different sources or systems in every answer. Down: more room for the best hits.
 KB_BUCKETS=7
 #    Follow-ups, being smaller, have fewer in proportion. What a bucket is: source (notes, faults, tickets ...),
-#    type (what kind of text it is, whatever source it came from; set in types.json beside the sources; use 11 buckets),
+#    type (what kind of text it is, whatever source it came from; set in types.json beside the sources; use 9 buckets),
 #    tags (the most common systems and sources among the first results) or off (no guaranteed space at all).
 KB_BUCKETS_BY=source
 #    Beside them, one more for each of this many systems that the answer does not show yet. Up: more systems, less depth.
@@ -50,15 +60,31 @@ KB_SYSTEM_BUCKETS=0
 # 3. Minimum per bucket, in characters; a passage is about 640. Up: more from every bucket, also when it fits badly.
 #    Down: a bucket shows only what earns its place. Below the size of a passage it does nothing.
 KB_BUCKET_MIN=700
+#    How a bucket is filled. KB_BUCKET_BEST=on: its best passage is taken even if longer than the minimum (cost answers in the
+#    tests). KB_BUCKET_GOOD, 0 to 1: a bucket gets room only if its best passage has this share of the top score (no gain).
+#    KB_BUCKET_NAMED, 0 to 1: inside a bucket, passages of the systems the session named are raised by this share.
+#    KB_BUCKET_SHARED=on: a passage that sits in several buckets uses up room in each of them.
+KB_BUCKET_BEST=off
+KB_BUCKET_GOOD=0
+KB_BUCKET_NAMED=0
+KB_BUCKET_SHARED=off
 # 4. Tag boost, 0 to about 0.4. Up: what the session asked for (its sizes and systems) ranks higher, and the answer gets
 #    narrower. 0: only the text of the question counts.
 KB_BOOST=0.1
+#    type: the sizes also raise the kind of text they stand for (jira=3 raises every ticket), whatever source it came from.
+KB_SIZES_BY=source
 # 5. Words or meaning: 0 = word search only, 1 = search by meaning only. Up: better with other wording and look-alike
 #    documents. Down: better with exact names and error text.
 KB_RATIO=0.9
 #    Meaning by multi-vector: finds more, needs 4 GB of disk for 275,000 passages and most of an hour or two to make
 #    them, once. off: by the small embedding, for which KB_RATIO counts as at most 0.5.
 KB_MULTI=on
+# 6. Limits that seldom need a change: passages one file or ticket may give to an answer; the part of an answer for exact
+#    mentions (a ticket key, a file name); the raise for the job a session names; how many of the best passages are looked at.
+KB_PER_FILE=6
+KB_EXACT_SHARE=0.2
+KB_JOB_BOOST=0.25
+KB_CONSIDERED=3000
 # -------------------------------------------------------------------------------------------------------------------
 # The scratch pad: short-term memory that all sessions using this server share. For a server of one person: off if several use it.
 KB_PAD=on

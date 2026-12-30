@@ -56,13 +56,13 @@ import records
 
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
 EVERY = 2                    # in each category, files that belong to every system (no system tag) that get one passage first
-PER_FILE = 6                 # passages one file or record may give to an answer. Measured 2026-12-28: 4 shows 213 of 339 points, 6 220, 12 221
+PER_FILE = int(notes.number("KB_PER_FILE", 6))      # passages one file or record may give to an answer. Measured 2026-12-28: 4 shows 213 of 339 points, 6 220, 12 221
 OTHER = 1 / 3                # the part of a category's room that another system's pieces may use
 DEEP = 200                   # pieces each of the two searches may put forward in each category
 MATCH = notes.number("KB_MATCH", 8)     # room by match: the weight the session gave a category is multiplied by (the category's
 #                                         best match / the best match of any category) ** MATCH. off: the session's weights
 #                                         stand exactly as given. Measured 2026-12-28 with 8: 234 against 221 of 339 points
-LIMIT = int(notes.number("KB_LIMIT", 24000))     # characters of one answer: Claude Code shows about 25k of a tool result
+LIMIT = int(notes.number("KB_LIMIT", 24000))     # characters of one answer, warnings included; with KB_CHUNKS, CAP + 3000
 ROOM = int(notes.number("KB_ROOM", 22000))       # characters of passages in one answer, for all categories together
 # One ranking over everything, with a guaranteed minimum per bucket (find_one). off: a fixed room per category.
 # buckets x minimum is the breadth of an answer; what is left of the return size goes to the best hits wherever they are.
@@ -72,6 +72,21 @@ BUCKETS_BY = os.environ.get("KB_BUCKETS_BY", "source").strip().lower()     # typ
 BUCKETS = int(notes.number("KB_BUCKETS", 7))
 SYSTEM_BUCKETS = int(notes.number("KB_SYSTEM_BUCKETS", 0))      # beside them: one more for each of the best systems not shown yet
 BUCKET_MIN = int(notes.number("KB_BUCKET_MIN", 700))
+# By number of passages instead of characters: each passage whole, none left out for being long. 0: by characters.
+CHUNKS = int(notes.number("KB_CHUNKS", 0))                      # passages in a first search
+MORE_CHUNKS = int(notes.number("KB_MORE_CHUNKS", 8))            # ... in each follow-up
+BUCKET_CHUNKS = int(notes.number("KB_BUCKET_CHUNKS", 1))        # ... that each bucket is sure of
+CAP = int(notes.number("KB_CAP", 45000))        # with KB_CHUNKS: characters where a search stops taking more. Only a safety net: Claude Code
+#                                                 gave results of 48,500 characters whole and put those of 63,000 in a file (seen in December 2026)
+EXACT_SHARE = notes.number("KB_EXACT_SHARE", 0.2)               # the part of an answer that exact mentions (a key, a file) may use
+JOB_BOOST = notes.number("KB_JOB_BOOST", 0.25)                  # a passage for the job the session named is raised by this share
+CONSIDERED = int(notes.number("KB_CONSIDERED", 3000))           # best passages looked at, for the buckets and the rest
+BUCKET_BEST = os.environ.get("KB_BUCKET_BEST", "off").strip().lower() == "on"                # a bucket's best passage is taken even if it is longer than BUCKET_MIN
+BUCKET_GOOD = notes.number("KB_BUCKET_GOOD", 0)                # a bucket gets its room only if its best passage has this share of the top score
+BUCKET_SHARED = os.environ.get("KB_BUCKET_SHARED", "off").strip().lower() == "on"            # a passage already taken counts in each of its buckets
+BUCKET_NAMED = notes.number("KB_BUCKET_NAMED", 0)              # inside a bucket, a passage of a system the session named is raised by this share
+SIZES_BY = os.environ.get("KB_SIZES_BY", "source").strip().lower()       # type: the session's sizes raise a type of text as well as a source
+KIND_OF = {"faults": "faults", "logs": "logs", "tickets": "jira", "manuals": "manuals", "procedures": "quickfix", "notes": "notes"}
 BOOST = notes.number("KB_BOOST", 0.1)
 RATIO = notes.number("KB_RATIO", 0.9)            # 0: word search only, 1: meaning only
 MULTI = notes.number("KB_MULTI", 1)              # meaning by multi.py; off, or without its model: by embed.py, and then RATIO is at most 0.5,
@@ -391,13 +406,13 @@ class Passages:
         return [w for w in dict.fromkeys(lookup.words(text)) if not any(part.get(w) for _, part in self.parts)]
 
     def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
-             budget: int = ROOM, per_file: int = PER_FILE, sizes: dict | None = None) -> dict:
+             budget: int = ROOM, per_file: int = PER_FILE, sizes: dict | None = None, count: int = 0) -> dict:
         """{"exact": [...], "<category>": [...], ...}: whole passages, best first; the categories in the order of their best match.
 
         sizes: weights that split the room between the categories. One not named counts 1; 0 leaves it out. No category
         has a weight of its own here: the caller says what it needs."""
         if ONE:
-            return self.find_one(situation, systems, job, have, budget, per_file, sizes)
+            return self.find_one(situation, systems, job, have, budget, per_file, sizes, count)
         scores = self.scores(situation)
         want = {s.lower() for s in systems if s}
         mine = np.array([not p["systems"] or bool(want & p["systems"]) for p in self.items], bool) if want else None
@@ -470,16 +485,19 @@ class Passages:
         return {k: v for k, v in out.items() if v or k == "exact"}
 
     def find_one(self, situation: str, systems=(), job: str = "", have=frozenset(), budget: int = ROOM,
-                 per_file: int = PER_FILE, sizes: dict | None = None) -> dict:
+                 per_file: int = PER_FILE, sizes: dict | None = None, count: int = 0) -> dict:
         """One ranking for all: (1 - RATIO) x words + RATIO x meaning, each search on a 0 to 1 scale of its own, so that
         neither counts more only because its numbers are larger. The session's sizes and systems raise what they name by up
-        to BOOST. Each bucket first takes BUCKET_MIN of its best passages, then the best of all fill the rest."""
+        to BOOST. Each bucket first takes BUCKET_MIN of its best passages, then the best of all fill the rest.
+        With count, room is counted in passages: count in all, BUCKET_CHUNKS per bucket, and CAP characters as the safety net."""
         if self.many is not None:
             scores = [self._bm25(lookup.words(situation)), multi.load().scores(situation, self.many)]
         else:
             scores = self.scores(situation)
         ratio = RATIO if self.many is not None else min(RATIO, 0.5)
-        buckets = round(BUCKETS * min(1, budget / SIZE))
+        part = min(1, count / CHUNKS if count and CHUNKS else 1 if count else budget / SIZE)      # a smaller answer has fewer buckets
+        buckets = round(BUCKETS * part)
+        least, enough = (BUCKET_CHUNKS, 1) if count else (BUCKET_MIN, 150)       # a bucket's room; less than enough is no room
 
         def scale(s, low: float):
             return np.clip((s - low) / max(float(s.max()) - low, 1e-9), 0, 1)
@@ -492,33 +510,48 @@ class Passages:
         if BOOST:
             most = max([(sizes or {}).get(c, 1) for c in set(self.source.tolist())] + [1e-9])
             near = np.array([(sizes or {}).get(c, 1) / most for c in self.source.tolist()])
+            if SIZES_BY == "type":
+                kind = [(sizes or {}).get(KIND_OF.get(p["type"], "gdocs"), 1) / most for p in self.items]
+                near = np.maximum(near, kind)
             if want:
                 near = (near + np.array([bool(want & p["systems"]) for p in self.items])) / 2
             both = both * (1 + BOOST * near)
         if job:
-            both = both * np.where([job in p["jobs"] for p in self.items], 1.25, 1)
+            both = both * np.where([job in p["jobs"] for p in self.items], 1 + JOB_BOOST, 1)
         none = {c for c, w in (sizes or {}).items() if w == 0}          # left out, also from the buckets; exact mentions stay
         ranked = np.where(np.isin(self.source, list(none)), 0, both) if none else both
-        top = [i for i in np.argsort(-ranked, kind="stable")[:3000].tolist() if ranked[i] > 0]
+        top = [i for i in np.argsort(-ranked, kind="stable")[:CONSIDERED].tolist() if ranked[i] > 0]
         systems_of = {i: self.items[i]["systems"] & self.names for i in top}
         def labels(i: int) -> set:
             p = self.items[i]
             if BUCKETS_BY == "type/system":
                 return {f"{p['type']}/{s}" for s in systems_of[i] or [""]}
+            if BUCKETS_BY == "types":             # a passage may be of a second type; it counts once
+                return {p["type"], p.get("also") or p["type"]}
+            if BUCKETS_BY == "type+system":
+                return {p["type"], *systems_of[i]}
             return {p["type"]} if BUCKETS_BY == "type" else {p["source"], *systems_of[i]}
         tags = {i: labels(i) for i in top}
-        used, files, got, left = set(), Counter(), {}, budget
+        used, files, got, left, cap = set(), Counter(), {}, count or budget, CAP
+
+        def cost(p: dict) -> int:
+            return 1 if count else len(p["text"]) + len(p["where"])
 
         def take(i: int, room: int, key: str = "") -> int:
-            """Take a passage if it fits; return the characters used. The current text first, at an old one's place."""
-            nonlocal left
+            """Take a passage if it fits; return the room used. The current text first, at an old one's place."""
+            nonlocal left, cap
             p, spent = self.items[i], 0
             now = self.current(i, scores) if p["mark"] else None
             if now is not None and self.items[now]["id"] not in used:
                 spent = take(now, room, key)
-            size = len(p["text"]) + len(p["where"])
+            size = cost(p)
             if p["id"] in have or p["id"] in used or files[p["path"]] >= per_file or size > min(room - spent, left):
                 return spent
+            if count:
+                cap -= len(p["text"]) + len(p["where"])
+                if cap < 0:                       # the safety net: stop here, rather than look for shorter ones further down
+                    left = 0
+                    return spent
             used.add(p["id"])
             files[p["path"]] += 1
             left -= size
@@ -526,7 +559,7 @@ class Passages:
             return spent + size
 
         asked = {x.lower() for x in EXACT.findall(situation)}
-        room = budget // 5
+        room = int(left * EXACT_SHARE)
         for i in sorted({i for x in asked for i in self.by_exact.get(x, ())}, key=lambda i: (
                 self.items[i]["path"].rpartition("/")[2].lower().removesuffix(".md") not in asked, -both[i], i)):
             room -= take(i, room, "exact")
@@ -542,12 +575,18 @@ class Passages:
                 names = sorted(every, key=lambda c: (-common[c], c))
 
             def fill(t: str, of: dict) -> None:
-                room = BUCKET_MIN
-                for i in [i for i in top if t in of[i]][:150]:
-                    if room < 150:
+                room, mine = least, [i for i in top if t in of[i]][:150]
+                if BUCKET_NAMED and want:
+                    mine.sort(key=lambda i: -ranked[i] * (1 + BUCKET_NAMED * bool(want & systems_of[i])))
+                if not mine or ranked[mine[0]] < BUCKET_GOOD * ranked[top[0]]:
+                    return
+                for n, i in enumerate(mine):
+                    if room < enough:
                         break
                     if self.items[i]["id"] not in used:
-                        room -= take(i, room)
+                        room -= take(i, left if BUCKET_BEST and n == 0 else room)
+                    elif BUCKET_SHARED:
+                        room -= cost(self.items[i])
             for t in names[:buckets]:
                 fill(t, tags)
             if SYSTEM_BUCKETS:
@@ -555,13 +594,13 @@ class Passages:
                 for n, i in enumerate(top[:60]):
                     for t in systems_of[i]:
                         common[t] += 1 / (10 + n)
-                more = round(SYSTEM_BUCKETS * min(1, budget / SIZE))
+                more = round(SYSTEM_BUCKETS * part)
                 for t, _ in common.most_common():
                     if more and not any(t in p["systems"] for v in got.values() for _, p in v):
                         fill(t, systems_of)
                         more -= 1
         for i in top:
-            if left < 150:
+            if left < enough:
                 break
             take(i, left)
         out = {"exact": [p for _, p in got.pop("exact", [])]}
@@ -577,8 +616,9 @@ def other(p: dict, systems) -> bool:
 
 
 def fit(found: dict, size, systems=()) -> None:
-    """Drop the weakest passages until size() is within LIMIT: from the category that holds the most, another system's first."""
-    while size() > LIMIT:
+    """Drop the weakest passages until size() is within the limit: from the category that holds the most, another system's first."""
+    limit = max(LIMIT, CAP + 3000) if ONE and CHUNKS else LIMIT
+    while size() > limit:
         chars = {k: sum(len(p["text"]) + len(p["where"]) for p in v) for k, v in found.items() if k != "exact" and len(v) > 1}
         if not chars:
             break

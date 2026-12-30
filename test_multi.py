@@ -99,6 +99,38 @@ P.items[119]["systems"], P.items[0]["systems"] = {"ted"}, {"ag"}
 passages.SYSTEM_BUCKETS = 1
 P.scores = lambda text: [np.where(P.source == "s0", 9.0, 1.0) + np.arange(len(P.items)) * 1e-4 + np.where(np.arange(len(P.items)) == 0, 3, 0)]
 assert any("ag" in p["systems"] for v in P.find("chiller pump", budget=16000).values() for p in v)
+# how a bucket is filled: its best passage even if long, only with a good match, and a passage counts in each of its buckets
+passages.SYSTEM_BUCKETS, passages.BOOST = 0, 0
+types = lambda r: {p["type"] for v in r.values() for p in v}
+long = next(p for p in P.items if p["type"] == "manuals")
+was = long["text"]
+long["text"] = was + " x" * passages.BUCKET_MIN
+place = P.items.index(long)
+P.scores = lambda text: [np.where(P.source == "s0", 9.0, 5.0) + np.where(np.arange(len(P.items)) == place, 1, 0)]
+taken = lambda: long["id"] in {p["id"] for v in P.find("chiller pump", budget=16000).values() for p in v}
+assert not taken(), "longer than the bucket's room: skipped"
+passages.BUCKET_BEST = True
+assert taken(), "the best passage of a bucket is taken whole"
+passages.BUCKET_BEST, long["text"] = False, was
+passages.BUCKET_GOOD = 0.9
+assert types(P.find("chiller pump", budget=16000)) == {"faults"}, "no room for a type without a good match"
+passages.BUCKET_GOOD = 0.5
+assert "manuals" in types(P.find("chiller pump", budget=16000))
+passages.BUCKET_GOOD = 0
+# by number of passages: whole ones, none left out for being long, and a cap in characters as the safety net
+passages.BUCKETS_BY, passages.BUCKETS, passages.CHUNKS, passages.BUCKET_CHUNKS = "type", 2, 10, 2
+long["text"] = was + " x" * 3000
+ask = lambda **k: [p for v in P.find("chiller pump", budget=100, count=10, **k).values() for p in v]
+assert len(ask()) == 10 and long["id"] in {p["id"] for p in ask()}, "ten passages, the long one among them"
+assert sum(p["type"] == "manuals" for p in ask()) == 2, "each bucket is sure of its number"
+passages.CAP = 8000
+assert 0 < len(ask()) < 10 and sum(len(p["text"]) + len(p["where"]) for p in ask()) <= 8000, "the cap holds, with whole passages"
+assert all(p["text"] in {q["text"] for q in P.items} for p in ask())
+passages.CAP = 45000
+found, passages.ONE = P.find("chiller pump", budget=100, count=10), True
+passages.fit(found, lambda: 40000)
+assert sum(len(v) for v in found.values()) == 10, "the answer as a whole drops nothing either, below the cap"
+passages.CHUNKS, long["text"] = 0, was
 home = Path(records.DIR)
 home.mkdir(parents=True, exist_ok=True)
 (home / "types.json").write_text('{"gdocs": "Documents", "gdocs/x1": "procedures"}')

@@ -133,6 +133,11 @@ line per system, and asks for the rest:
   | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
   | `KB_ONE_RANKING` | `off` | one ranking with a minimum per bucket |
   | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is (`source`, `type` from `types.json`, `tags`, `off`), how many, characters guaranteed to each |
+  | `KB_CHUNKS`, `KB_MORE_CHUNKS`, `KB_BUCKET_CHUNKS` | 0, 8, 1 | count passages instead of characters: in a first search (0: by characters), in a follow-up, for each bucket; every passage whole |
+  | `KB_CAP` | 45000 | with `KB_CHUNKS`: characters where a search stops, a safety net only |
+  | `KB_BUCKET_BEST`, `KB_BUCKET_GOOD`, `KB_BUCKET_NAMED`, `KB_BUCKET_SHARED` | off, 0, 0, off | how a bucket is filled; see the config file |
+  | `KB_SIZES_BY` | `source` | `type`: a session's sizes also raise the kind of text they stand for |
+  | `KB_PER_FILE`, `KB_EXACT_SHARE`, `KB_JOB_BOOST`, `KB_CONSIDERED` | 6, 0.2, 0.25, 3000 | limits that seldom need a change; see the config file |
   | `KB_SYSTEM_BUCKETS` | 0 | beside them: one more for each of the best systems that the answer does not show yet |
   | `KB_BOOST`, `KB_RATIO` | 0.1, 0.9 | how much the session's sizes and systems count; words (0) or meaning (1) |
   | `KB_MULTI` | `on` | with one ranking: search by meaning with multi-vector |
