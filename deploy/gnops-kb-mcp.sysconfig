@@ -30,6 +30,33 @@ KB_MORE=5500
 # Room by match: a category that matches the situation badly gives room to those that match it well.
 # on (strength 8), a number, or off: the sizes a session chose stand exactly as given.
 KB_MATCH=on
+# --- What a search returns: the settings to tune -------------------------------------------------------------------
+# One ranking over everything. Each bucket first gets a guaranteed minimum of its best passages (breadth), then the
+# best passages of all fill what is left of the return size (depth). buckets x minimum must stay well below the return
+# size, or nothing is left for the best hits. off: the search as it was, with a fixed room per category.
+KB_ONE_RANKING=off
+# 1. Return size: KB_FIRST above, in characters. Up: more right answers, but more for Claude to read, and each step up
+#    adds less. Down: cheaper, and answers get cut off. Tested with 16000. The whole answer, warnings included, may
+#    have KB_LIMIT characters.
+KB_LIMIT=24000
+# 2. Number of buckets. Up: more different sources or systems in every answer. Down: more room for the best hits.
+KB_BUCKETS=7
+#    Follow-ups, being smaller, have fewer in proportion. What a bucket is: source (notes, faults, tickets ...),
+#    tags (the most common systems and sources among the first results) or off (no guaranteed space at all).
+KB_BUCKETS_BY=source
+# 3. Minimum per bucket, in characters; a passage is about 640. Up: more from every bucket, also when it fits badly.
+#    Down: a bucket shows only what earns its place. Below the size of a passage it does nothing.
+KB_BUCKET_MIN=700
+# 4. Tag boost, 0 to about 0.4. Up: what the session asked for (its sizes and systems) ranks higher, and the answer gets
+#    narrower. 0: only the text of the question counts.
+KB_BOOST=0.1
+# 5. Words or meaning: 0 = word search only, 1 = search by meaning only. Up: better with other wording and look-alike
+#    documents. Down: better with exact names and error text.
+KB_RATIO=0.9
+#    Meaning by multi-vector: finds more, needs 4 GB of disk for 275,000 passages and most of an hour or two to make
+#    them, once. off: by the small embedding, for which KB_RATIO counts as at most 0.5.
+KB_MULTI=on
+# -------------------------------------------------------------------------------------------------------------------
 # The scratch pad: short-term memory that all sessions using this server share. For a server of one person: off if several use it.
 KB_PAD=on
 # on: passages a person reported wrong rank lower until they are corrected.

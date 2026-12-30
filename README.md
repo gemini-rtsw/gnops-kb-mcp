@@ -94,6 +94,14 @@ line per system, and asks for the rest:
   the mean of the word search and the vectors. A category that matches the situation badly gives
   room to those that match it well. One rule for every category; a weight of 0 still leaves a
   category out. Off: the session's weights stand exactly as given.
+- **One ranking** (`find_one` in `src/passages.py`, off, `KB_ONE_RANKING=on`): instead of a room per category, all passages
+  stand in one order, and each bucket (a source, or a tag) is only guaranteed a small minimum. Five settings
+  tune it; what each does, and what turning it up or down costs, stands beside it in the settings file
+  (`deploy/gnops-kb-mcp.sysconfig`). It replaces room by match.
+- **Multi-vector** (`src/multi.py`, on with one ranking, `KB_MULTI=off`): one vector per word piece instead of one per
+  passage, by a second open model in the image (answerai-colbert-small-v1, 34 MB, Apache-2.0). Kept in
+  `$KB_DATA/multi`: 4 GB for 275,000 passages, made once (one to two hours), then only what is new. Outside the image the two
+  files go in `COLBERT_DIR`. `/health` says which search by meaning runs.
 - **Confidence** (`src/confidence.py`, off, `KB_CONFIDENCE=on`): passages a person reported wrong
   rank lower until they are corrected.
 - **Scratch pad** (`src/pad.py`, `src/pad_tools.py`, on, `KB_PAD=off`): short-term memory that all sessions of one person
@@ -121,6 +129,11 @@ line per system, and asks for the rest:
   | `KB_FIRST` | 8000 | characters of passages in a first search, with follow-ups on |
   | `KB_MORE` | 5500 | characters of passages in each follow-up |
   | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
+  | `KB_ONE_RANKING` | `off` | one ranking with a minimum per bucket |
+  | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is, how many, characters guaranteed to each |
+  | `KB_BOOST`, `KB_RATIO` | 0.1, 0.9 | how much the session's sizes and systems count; words (0) or meaning (1) |
+  | `KB_MULTI` | `on` | with one ranking: search by meaning with multi-vector |
+  | `KB_LIMIT` | 24000 | characters of one whole answer, warnings included |
   | `KB_PAD` | `on` | the scratch pad; `off` removes its tools, fields and texts |
   | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
   | `KB_ASK` | `on` | sessions ask "Can I save the correction?"; `off` also removes `save_correction` |
@@ -197,6 +210,7 @@ python test_passages.py                                   # tags, exact lookup, 
 KB_DATA=<dir with notes/> python check_start_task.py      # no warning is ever dropped
 python test_release.py                                     # the release download, no network
 python test_vectors.py                                     # vectors of another model are refused
+python test_multi.py                                       # multi-vector and the one ranking, no model
 python test_correction.py; python test_confidence.py      # what a correction does to a note; reports follow the words
 python test_start.py                                       # an answer given while sources still load says so
 python test_client.py http://localhost:8002/mcp            # --submit: also a real test proposal (test servers only)

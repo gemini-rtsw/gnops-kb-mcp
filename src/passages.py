@@ -47,6 +47,7 @@ from pathlib import Path
 import confidence
 import embed
 import lookup
+import multi
 import notes
 import numpy as np
 import records
@@ -59,8 +60,19 @@ DEEP = 200                   # pieces each of the two searches may put forward i
 MATCH = notes.number("KB_MATCH", 8)     # room by match: the weight the session gave a category is multiplied by (the category's
 #                                         best match / the best match of any category) ** MATCH. off: the session's weights
 #                                         stand exactly as given. Measured 2026-12-28 with 8: 234 against 221 of 339 points
-LIMIT = 24000                # characters of one answer: Claude Code shows about 25k of a tool result
-ROOM = 22000                 # characters of passages in one answer, for all categories together
+LIMIT = int(notes.number("KB_LIMIT", 24000))     # characters of one answer: Claude Code shows about 25k of a tool result
+ROOM = int(notes.number("KB_ROOM", 22000))       # characters of passages in one answer, for all categories together
+# One ranking over everything, with a guaranteed minimum per bucket (find_one). off: a fixed room per category.
+# buckets x minimum is the breadth of an answer; what is left of the return size goes to the best hits wherever they are.
+ONE = os.environ.get("KB_ONE_RANKING", "off").strip().lower() == "on"
+SIZE = int(notes.number("KB_FIRST", 8000))       # the return size BUCKETS is meant for; a smaller answer has fewer
+BUCKETS_BY = os.environ.get("KB_BUCKETS_BY", "source").strip().lower()     # source, tags (systems and sources) or off
+BUCKETS = int(notes.number("KB_BUCKETS", 7))
+BUCKET_MIN = int(notes.number("KB_BUCKET_MIN", 700))
+BOOST = notes.number("KB_BOOST", 0.1)
+RATIO = notes.number("KB_RATIO", 0.9)            # 0: word search only, 1: meaning only
+MULTI = notes.number("KB_MULTI", 1)              # meaning by multi.py; off, or without its model: by embed.py, and then RATIO is at most 0.5,
+#                                                  which is best for it (test of 2026-12-29)
 NOTES = "notes"              # the category of the pieces cut from the notes repo. Searching treats it as any other;
                              # the name is used only where a person's edit is concerned (submit check, corrections): notes can be edited
 JOBS = {
@@ -265,6 +277,7 @@ class Passages:
         self._link()
         self.trust = confidence.factors(confidence.load(), self.items) if confidence.ON else None
         self.vec = None                     # words answer at once; add_vectors() follows
+        self.many = None                    # the same for multi.py
         self.source = np.array([p["source"] for p in self.items])
         self.by_exact: dict[str, list[int]] = defaultdict(list)
         for i, p in enumerate(self.items):
@@ -320,6 +333,8 @@ class Passages:
         if model := embed.load():
             model.refill()
             self.vec = model.passages(self.texts()) if self.items else None
+        if ONE and MULTI and self.items and (model := multi.load()):
+            self.many = model.passages(self.texts(), self.source)
 
     def _bm25(self, tokens: list[str]):
         n, out = len(self.items), np.zeros(len(self.items), "float32")
@@ -375,6 +390,8 @@ class Passages:
 
         sizes: weights that split the room between the categories. One not named counts 1; 0 leaves it out. No category
         has a weight of its own here: the caller says what it needs."""
+        if ONE:
+            return self.find_one(situation, systems, job, have, budget, per_file, sizes)
         scores = self.scores(situation)
         want = {s.lower() for s in systems if s}
         mine = np.array([not p["systems"] or bool(want & p["systems"]) for p in self.items], bool) if want else None
@@ -445,6 +462,82 @@ class Passages:
             if share[c] and spare > 0:
                 spare = fill(c, spare)
         return {k: v for k, v in out.items() if v or k == "exact"}
+
+    def find_one(self, situation: str, systems=(), job: str = "", have=frozenset(), budget: int = ROOM,
+                 per_file: int = PER_FILE, sizes: dict | None = None) -> dict:
+        """One ranking for all: (1 - RATIO) x words + RATIO x meaning, each search on a 0 to 1 scale of its own, so that
+        neither counts more only because its numbers are larger. The session's sizes and systems raise what they name by up
+        to BOOST. Each bucket first takes BUCKET_MIN of its best passages, then the best of all fill the rest."""
+        if self.many is not None:
+            scores = [self._bm25(lookup.words(situation)), multi.load().scores(situation, self.many)]
+        else:
+            scores = self.scores(situation)
+        ratio = RATIO if self.many is not None else min(RATIO, 0.5)
+        buckets = round(BUCKETS * min(1, budget / SIZE))
+
+        def scale(s, low: float):
+            return np.clip((s - low) / max(float(s.max()) - low, 1e-9), 0, 1)
+        both = scale(scores[0], 0.0)
+        if len(scores) > 1:
+            both = (1 - ratio) * both + ratio * scale(scores[1], float(np.median(scores[1])))
+        if self.trust is not None:
+            both = both * self.trust
+        want = {s.lower() for s in systems if s} & self.names
+        if BOOST:
+            most = max([(sizes or {}).get(c, 1) for c in set(self.source.tolist())] + [1e-9])
+            near = np.array([(sizes or {}).get(c, 1) / most for c in self.source.tolist()])
+            if want:
+                near = (near + np.array([bool(want & p["systems"]) for p in self.items])) / 2
+            both = both * (1 + BOOST * near)
+        if job:
+            both = both * np.where([job in p["jobs"] for p in self.items], 1.25, 1)
+        top = [i for i in np.argsort(-both, kind="stable")[:3000].tolist() if both[i] > 0]
+        tags = {i: {self.items[i]["source"], *(self.items[i]["systems"] & self.names)} for i in top}
+        used, files, got, left = set(), Counter(), {}, budget
+
+        def take(i: int, room: int, key: str = "") -> int:
+            """Take a passage if it fits; return the characters used. The current text first, at an old one's place."""
+            nonlocal left
+            p, spent = self.items[i], 0
+            now = self.current(i, scores) if p["mark"] else None
+            if now is not None and self.items[now]["id"] not in used:
+                spent = take(now, room, key)
+            size = len(p["text"]) + len(p["where"])
+            if p["id"] in have or p["id"] in used or files[p["path"]] >= per_file or size > min(room - spent, left):
+                return spent
+            used.add(p["id"])
+            files[p["path"]] += 1
+            left -= size
+            got.setdefault(key or p["source"], []).append((float(both[i]), p))
+            return spent + size
+
+        asked = {x.lower() for x in EXACT.findall(situation)}
+        room = budget // 5
+        for i in sorted({i for x in asked for i in self.by_exact.get(x, ())}, key=lambda i: (
+                self.items[i]["path"].rpartition("/")[2].lower().removesuffix(".md") not in asked, -both[i], i)):
+            room -= take(i, room, "exact")
+        if BUCKETS_BY != "off":
+            common = Counter()
+            for n, i in enumerate(top[:60]):
+                for t in tags[i]:
+                    common[t] += 1 / (10 + n)
+            names = sorted(set(self.source.tolist()), key=lambda c: (-common[c], c)) if BUCKETS_BY == "source" else \
+                [t for t, _ in common.most_common()]
+            for t in names[:buckets]:
+                room = BUCKET_MIN
+                for i in [i for i in top if t in tags[i]][:150]:
+                    if room < 150:
+                        break
+                    if self.items[i]["id"] not in used:
+                        room -= take(i, room)
+        for i in top:
+            if left < 150:
+                break
+            take(i, left)
+        out = {"exact": [p for _, p in got.pop("exact", [])]}
+        for c in sorted(got, key=lambda c: -max(s for s, _ in got[c])):
+            out[c] = [p for _, p in sorted(got[c], key=lambda x: -x[0])]
+        return out
 
 
 def other(p: dict, systems) -> bool:
