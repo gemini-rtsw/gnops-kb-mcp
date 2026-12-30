@@ -645,7 +645,8 @@ async def usage(request: Request) -> Response:
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request: Request) -> Response:
     return JSONResponse({"ok": True, "search": "loading" if _gap or SMALL and not _ready.is_set() else "ready",
-                         "vectors": "refused" if (m := passages.embed._model) and m.refused else "ok", "briefings": [b["system"] for b in notes.briefings()]})
+                         "vectors": "refused" if (m := passages.embed._model) and m.refused else "ok",
+                         "meaning": "multi-vector" if _passages and _passages.many is not None else "one vector", "briefings": [b["system"] for b in notes.briefings()]})
 
 
 def refresher() -> None:
