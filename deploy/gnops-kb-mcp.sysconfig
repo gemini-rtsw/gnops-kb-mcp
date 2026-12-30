@@ -53,8 +53,8 @@ KB_BOOST=0.1
 # 5. Words or meaning: 0 = word search only, 1 = search by meaning only. Up: better with other wording and look-alike
 #    documents. Down: better with exact names and error text.
 KB_RATIO=0.9
-#    Meaning by multi-vector: finds more, needs 4 GB of disk for 275,000 passages and most of an hour or two to make
-#    them, once. off: by the small embedding, for which KB_RATIO counts as at most 0.5.
+#    Meaning by multi-vector: finds more, needs 4 GB of disk for 275,000 passages. They come with the notes repo's release;
+#    without it making them takes an hour or two, once. off: by the small embedding, for which KB_RATIO counts as at most 0.5.
 KB_MULTI=on
 # -------------------------------------------------------------------------------------------------------------------
 # The scratch pad: short-term memory that all sessions using this server share. For a server of one person: off if several use it.

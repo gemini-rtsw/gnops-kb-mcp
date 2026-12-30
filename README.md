@@ -100,7 +100,8 @@ line per system, and asks for the rest:
   (`deploy/gnops-kb-mcp.sysconfig`). It replaces room by match.
 - **Multi-vector** (`src/multi.py`, on with one ranking, `KB_MULTI=off`): one vector per word piece instead of one per
   passage, by a second open model in the image (answerai-colbert-small-v1, 34 MB, Apache-2.0). Kept in
-  `$KB_DATA/multi`: 4 GB for 275,000 passages, made once (one to two hours), then only what is new. Outside the image the two
+  `$KB_DATA/multi`: 4 GB for 275,000 passages, loaded from the release in a few minutes or, without it, made here in one
+  to two hours; then only what is new. Outside the image the two
   files go in `COLBERT_DIR`. `/health` says which search by meaning runs. Put `$KB_DATA/multi` on an SSD, or name another
   folder in `MULTI_CACHE`: from cold hard disks a search took 17 s, from an SSD under 2 s, and 0.6 s once in memory.
   With it the server takes about 5 GB of memory for 311,000 passages.
@@ -149,7 +150,15 @@ line per system, and asks for the rest:
   stamp in it, its shape and a sample of its texts, embedded again, must fit this model
   (`src/embed.py`). A server refuses a file that fails, says so in its log and in `/health`
   (`"vectors": "refused"`) and embeds the texts itself; the pipeline stops and leaves the
-  release as it was. A few wrong vectors in a good file can slip through. A source can also be put by hand
+  release as it was. A few wrong vectors in a good file can slip through.
+  The multi-vector files (`src/shelf.py`, made by `src/build_multi.py`) lie in the same release, 4 GB in parts of up to
+  1 GB and a list that names the parts belonging together. Only a server that uses multi-vector loads them, and only the
+  parts with passages it lacks; size, checksum and a few passages embedded again are checked first. A merge replaces
+  only a small part. Parts of a state no longer listed are deleted one publishing later. For a new model, or a release
+  without them, make the first ones on a workstation, from the files of a server that has all passages:
+  `MULTI_CACHE=<its multi folder> KB_DATA=<dir with notes/ and release/> python src/build_multi.py --first --publish`.
+  The publishing runs one at a time (`concurrency` in the notes repo's workflow); a run that finds another list than the
+  one it started from stops. A source can also be put by hand
   in `$KB_DATA/sources`; it then goes before the release's file of that name. Clean out
   secrets and personal details before a file goes in: every reader of the notes repo
   can read it.
@@ -212,6 +221,7 @@ python test_passages.py                                   # tags, exact lookup, 
 KB_DATA=<dir with notes/> python check_start_task.py      # no warning is ever dropped
 python test_release.py                                     # the release download, no network
 python test_vectors.py                                     # vectors of another model are refused
+python test_shelf.py                                       # the multi-vector files in the release, no network, no model
 python test_multi.py                                       # multi-vector and the one ranking, no model
 python test_correction.py; python test_confidence.py      # what a correction does to a note; reports follow the words
 python test_start.py                                       # an answer given while sources still load says so

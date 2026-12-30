@@ -29,6 +29,8 @@ from pathlib import Path
 
 import numpy as np
 
+import shelf
+
 MODEL = Path(os.environ.get("COLBERT_DIR", Path(__file__).resolve().parent / "colbert"))
 CACHE = Path(os.environ.get("MULTI_CACHE", Path(os.environ.get("KB_DATA", "/data")) / "multi"))
 THREADS = int(os.environ.get("EMBED_THREADS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
@@ -39,6 +41,8 @@ GROUPS, NEAR, BEST, EACH = 4096, 24, 6000, 400
 
 
 class Multi:
+    release = True                                      # look there for vectors before making them
+
     def __init__(self):
         import onnxruntime
         import tokenizers
@@ -100,12 +104,12 @@ class Multi:
             self._open()
             yield
 
-    def _append(self, keys: list[str], vectors: list) -> None:
+    def _append(self, keys: list[str], vectors: list, codes: list | None = None) -> None:
         """The vectors first, then the list that names them: cut short in between, the list still fits. Inside _writing()."""
-        both = [(k, v) for k, v in zip(keys, vectors) if k not in self.keys]
-        if not both:
+        new = [i for i, k in enumerate(keys) if k not in self.keys]
+        if not new:
             return
-        keys, vectors = [k for k, _ in both], [v for _, v in both]
+        keys, vectors, codes = [keys[i] for i in new], [vectors[i] for i in new], codes and [codes[i] for i in new]
         where = CACHE / f"{self.name}.i8"
         have = int(self.count.sum())
         if not have:
@@ -118,7 +122,7 @@ class Multi:
         count = np.concatenate([self.count, np.array([len(v) for v in vectors], "int64")])
         code = self.code
         if self.middle is not None and len(code) == have:
-            code = np.concatenate([code, self._nearest(np.concatenate(vectors))])
+            code = np.concatenate([code, *(codes or [self._nearest(np.concatenate(vectors))])])
         self._list(list(self.keys) + keys, count, code)
 
     def _list(self, names: list[str], count, code) -> None:
@@ -126,6 +130,26 @@ class Multi:
         np.savez(tmp, keys=np.array(names), count=count, code=code)
         tmp.replace(CACHE / f"{self.name}.npz")
         self._open()
+
+    def use(self, groups) -> None:
+        """Take these groups if there are none yet. Two sets don't mix: a vector's group is a number in one of them.
+        Inside _writing()."""
+        if self.middle is None:
+            self.middle = groups
+            self._save_groups()
+            if len(self.keys):
+                self._list(list(self.keys), self.count, self._nearest(self.rows))
+
+    def add(self, keys: list[str], vectors: list, codes: list, groups) -> None:
+        """Vectors made elsewhere with this model."""
+        with self._writing():
+            self.use(groups)
+            self._append(keys, vectors, codes if np.array_equal(self.middle, groups) else None)
+
+    def _save_groups(self) -> None:
+        tmp = CACHE / f"{self.name}.{os.getpid()}.tmp.npy"
+        np.save(tmp, self.middle)
+        tmp.replace(CACHE / f"{self.name}.groups.npy")
 
     def _nearest(self, rows):
         """The group of each vector."""
@@ -149,9 +173,7 @@ class Multi:
             at = np.flatnonzero(np.diff(code[order], prepend=-1))
             self.middle[code[order][at]] = np.add.reduceat(some[order].astype("float32"), at, axis=0)
             self.middle /= np.maximum(np.linalg.norm(self.middle, axis=1, keepdims=True), 1e-9)
-        tmp = CACHE / f"{self.name}.{os.getpid()}.tmp.npy"
-        np.save(tmp, self.middle)
-        tmp.replace(CACHE / f"{self.name}.groups.npy")
+        self._save_groups()
         self._list(list(self.keys), self.count, self._nearest(self.rows))
 
     # --- the model
@@ -193,6 +215,8 @@ class Multi:
             want = [hashlib.sha256(t.encode()).hexdigest()[:20] for t in texts]
             if any(k not in self.keys for k in want):
                 self._open()                           # another process may have made them
+            if self.release:
+                shelf.take(self, dict(zip(want, texts)), CACHE)
             made = 0
             while new := list({k: t for k, t in zip(want, texts) if k not in self.keys}.items()):
                 part = new[:SAVE]
