@@ -134,6 +134,9 @@ line per system, and asks for the rest:
   | `KB_ONE_RANKING` | `off` | one ranking with a minimum per bucket |
   | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is (`source`, `type` from `types.json`, `tags`, `off`), how many, characters guaranteed to each |
   | `KB_CHUNKS`, `KB_MORE_CHUNKS`, `KB_BUCKET_CHUNKS` | 0, 8, 1 | count passages instead of characters: in a first search (0: by characters), in a follow-up, for each bucket; every passage whole |
+  | `KB_BUCKET_SHAPE` | empty | graded buckets: `4,3,2` gives the best-matching bucket 4 times its number, the next 3, then 2, the others one |
+  | `KB_REPEATS` | on | `once`, `dates` or a share of the words: a text copied from page to page is shown once |
+  | `KB_BUCKET_POOL`, `KB_BUCKET_BOOST`, `KB_BUCKET_FITS`, `KB_TOUCHES` | 0, 0, 1, 0 | sizes by match, larger buckets for what is asked, several buckets for a passage, systems only touched; see the config file |
   | `KB_CAP` | 45000 | with `KB_CHUNKS`: characters where a search stops, a safety net only |
   | `KB_BUCKET_BEST`, `KB_BUCKET_GOOD`, `KB_BUCKET_NAMED`, `KB_BUCKET_SHARED` | off, 0, 0, off | how a bucket is filled; see the config file |
   | `KB_SIZES_BY` | `source` | `type`: a session's sizes also raise the kind of text they stand for |

@@ -76,6 +76,8 @@ BUCKET_MIN = int(notes.number("KB_BUCKET_MIN", 700))
 CHUNKS = int(notes.number("KB_CHUNKS", 0))                      # passages in a first search
 MORE_CHUNKS = int(notes.number("KB_MORE_CHUNKS", 8))            # ... in each follow-up
 BUCKET_CHUNKS = int(notes.number("KB_BUCKET_CHUNKS", 1))        # ... that each bucket is sure of
+BUCKET_SHAPE = [float(x) for x in os.environ.get("KB_BUCKET_SHAPE", "").replace(",", " ").split()]       # graded: "4,3,2" gives the
+#                                                 best-matching bucket 4 times BUCKET_CHUNKS (or BUCKET_MIN), the next 3, then 2; the others once
 CAP = int(notes.number("KB_CAP", 45000))        # with KB_CHUNKS: characters where a search stops taking more. Only a safety net: Claude Code
 #                                                 gave results of 48,500 characters whole and put those of 63,000 in a file (seen in December 2026)
 EXACT_SHARE = notes.number("KB_EXACT_SHARE", 0.2)               # the part of an answer that exact mentions (a key, a file) may use
@@ -85,12 +87,21 @@ BUCKET_BEST = os.environ.get("KB_BUCKET_BEST", "off").strip().lower() == "on"   
 BUCKET_GOOD = notes.number("KB_BUCKET_GOOD", 0)                # a bucket gets its room only if its best passage has this share of the top score
 BUCKET_SHARED = os.environ.get("KB_BUCKET_SHARED", "off").strip().lower() == "on"            # a passage already taken counts in each of its buckets
 BUCKET_NAMED = notes.number("KB_BUCKET_NAMED", 0)              # inside a bucket, a passage of a system the session named is raised by this share
+TOUCHES = notes.number("KB_TOUCHES", 0)                        # a system a passage only touches counts this much of one it is about, 0 to 1
 SIZES_BY = os.environ.get("KB_SIZES_BY", "source").strip().lower()       # type: the session's sizes raise a type of text as well as a source
 KIND_OF = {"faults": "faults", "logs": "logs", "tickets": "jira", "manuals": "manuals", "procedures": "quickfix", "notes": "notes"}
 BOOST = notes.number("KB_BOOST", 0.1)
+BUCKET_BOOST = notes.number("KB_BUCKET_BOOST", 0)              # what the session asked for (its sizes and systems) makes a bucket larger, not only its passages higher
+BUCKET_POOL = notes.number("KB_BUCKET_POOL", 0)                # this share of an answer goes to the buckets by how well each matches, at least one passage each
+REPEATS = os.environ.get("KB_REPEATS", "on").strip().lower()  # a text copied from page to page: on = every copy may show; once = one copy, if the words are
+#                                                 the same; dates = also when only dates and numbers differ; 0.5 to 1 = also when this share of the words is the same
+FITS = [float(x) for x in os.environ.get("KB_BUCKET_FITS", "1").replace(",", " ").split()]         # KB_BUCKETS_BY=fits: what a passage counts in its main
+#                                                 bucket, in its second, its third; as many buckets for a passage as there are numbers
+DAY = re.compile(r"^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*$")
 RATIO = notes.number("KB_RATIO", 0.9)            # 0: word search only, 1: meaning only
 MULTI = notes.number("KB_MULTI", 1)              # meaning by multi.py; off, or without its model: by embed.py, and then RATIO is at most 0.5,
 #                                                  which is best for it (test of 2026-12-29)
+NONE = frozenset()
 NOTES = "notes"              # the category of the pieces cut from the notes repo. Searching treats it as any other;
                              # the name is used only where a person's edit is concerned (submit check, corrections): notes can be edited
 JOBS = {
@@ -507,14 +518,15 @@ class Passages:
         if self.trust is not None:
             both = both * self.trust
         want = {s.lower() for s in systems if s} & self.names
-        if BOOST:
+        near = None
+        if BOOST or BUCKET_BOOST:
             most = max([(sizes or {}).get(c, 1) for c in set(self.source.tolist())] + [1e-9])
             near = np.array([(sizes or {}).get(c, 1) / most for c in self.source.tolist()])
             if SIZES_BY == "type":
                 kind = [(sizes or {}).get(KIND_OF.get(p["type"], "gdocs"), 1) / most for p in self.items]
                 near = np.maximum(near, kind)
             if want:
-                near = (near + np.array([bool(want & p["systems"]) for p in self.items])) / 2
+                near = (near + np.array([1 if want & p["systems"] else TOUCHES * bool(want & p.get("touches", NONE)) for p in self.items])) / 2
             both = both * (1 + BOOST * near)
         if job:
             both = both * np.where([job in p["jobs"] for p in self.items], 1 + JOB_BOOST, 1)
@@ -522,17 +534,46 @@ class Passages:
         ranked = np.where(np.isin(self.source, list(none)), 0, both) if none else both
         top = [i for i in np.argsort(-ranked, kind="stable")[:CONSIDERED].tolist() if ranked[i] > 0]
         systems_of = {i: self.items[i]["systems"] & self.names for i in top}
+        asked_for = want
+        if BUCKETS_BY == "type/asked" and not want:             # no system named: those most common among the best passages
+            guess = Counter()
+            for n, i in enumerate(top[:20]):
+                for t in systems_of[i]:
+                    guess[t] += 1 / (10 + n)
+            asked_for = {t for t, _ in guess.most_common(2)}
+
         def labels(i: int) -> set:
             p = self.items[i]
             if BUCKETS_BY == "type/system":
                 return {f"{p['type']}/{s}" for s in systems_of[i] or [""]}
+            if BUCKETS_BY == "type/asked":        # what is about the systems asked for has buckets of its own
+                return {p["type"] + ("/asked" if asked_for & (systems_of[i] | (p.get("touches", NONE) if TOUCHES else NONE)) else "")}
+            if BUCKETS_BY == "fits":              # the buckets it fits, the best first
+                return set((p.get("fits") or [p["type"]])[:len(FITS)])
             if BUCKETS_BY == "types":             # a passage may be of a second type; it counts once
                 return {p["type"], p.get("also") or p["type"]}
             if BUCKETS_BY == "type+system":
                 return {p["type"], *systems_of[i]}
             return {p["type"]} if BUCKETS_BY == "type" else {p["source"], *systems_of[i]}
         tags = {i: labels(i) for i in top}
+
+        def fit_of(i: int, t: str) -> float:
+            """What a passage counts in this bucket: most in its main one."""
+            fits = self.items[i].get("fits") if BUCKETS_BY == "fits" else None
+            return FITS[fits.index(t)] if fits and t in fits[:len(FITS)] else 1
         used, files, got, left, cap = set(), Counter(), {}, count or budget, CAP
+        once = "" if REPEATS in ("on", "") else REPEATS if REPEATS in ("once", "dates") else float(REPEATS)
+
+        def words_of(p: dict) -> tuple:
+            """The words that make two texts copies of each other, and as a set where a share of them is enough."""
+            words = re.findall(r"\w+", p["text"].lower())
+            bare = [w for w in words if not any(c.isdigit() for c in w) and not DAY.match(w)] if once != "once" else words
+            bare = bare if len(bare) >= 12 else words                 # a short text without its numbers says too little
+            return " ".join(bare), frozenset(bare) if isinstance(once, float) and len(bare) >= 12 else None
+
+        def copied(same: tuple) -> bool:
+            return any(same[0] == s[0] or same[1] and s[1] and len(same[1] & s[1]) >= once * len(same[1] | s[1]) for s in seen)
+        seen = [words_of(self.items[i]) for i in top if self.items[i]["id"] in have] if once else []
 
         def cost(p: dict) -> int:
             return 1 if count else len(p["text"]) + len(p["where"])
@@ -547,6 +588,10 @@ class Passages:
             size = cost(p)
             if p["id"] in have or p["id"] in used or files[p["path"]] >= per_file or size > min(room - spent, left):
                 return spent
+            if once:
+                if copied(same := words_of(p)):
+                    return spent
+                seen.append(same)
             if count:
                 cap -= len(p["text"]) + len(p["where"])
                 if cap < 0:                       # the safety net: stop here, rather than look for shorter ones further down
@@ -567,17 +612,17 @@ class Passages:
             common = Counter()
             for n, i in enumerate(top[:60]):
                 for t in tags[i]:
-                    common[t] += 1 / (10 + n)
+                    common[t] += fit_of(i, t) * (1 + BUCKET_BOOST * float(near[i]) if BUCKET_BOOST else 1) / (10 + n)
             if BUCKETS_BY == "tags":
                 names = [t for t, _ in common.most_common()]
             else:                                 # also those with nothing among the best 60: they are the ones that get drowned out
                 every = set(self.source.tolist()) - none if BUCKETS_BY == "source" else {t for i in top for t in tags[i]}
                 names = sorted(every, key=lambda c: (-common[c], c))
 
-            def fill(t: str, of: dict) -> None:
-                room, mine = least, [i for i in top if t in of[i]][:150]
-                if BUCKET_NAMED and want:
-                    mine.sort(key=lambda i: -ranked[i] * (1 + BUCKET_NAMED * bool(want & systems_of[i])))
+            def fill(t: str, of: dict, times: float = 1) -> None:
+                room, mine = least * times, [i for i in top if t in of[i]][:150]
+                if BUCKET_NAMED and want or BUCKETS_BY == "fits":
+                    mine.sort(key=lambda i: -ranked[i] * fit_of(i, t) * (1 + BUCKET_NAMED * bool(want & systems_of[i])))
                 if not mine or ranked[mine[0]] < BUCKET_GOOD * ranked[top[0]]:
                     return
                 for n, i in enumerate(mine):
@@ -587,8 +632,13 @@ class Passages:
                         room -= take(i, left if BUCKET_BEST and n == 0 else room)
                     elif BUCKET_SHARED:
                         room -= cost(self.items[i])
-            for t in names[:buckets]:
-                fill(t, tags)
+            total = sum(common[t] for t in names[:buckets])
+            for n, t in enumerate(names[:buckets]):
+                if BUCKET_POOL and total:
+                    fill(t, tags, max(1, round(BUCKET_POOL * (count or budget) * common[t] / total / least)))
+                    continue
+                times = BUCKET_SHAPE[n] if n < len(BUCKET_SHAPE) else 1
+                fill(t, tags, max(1, round(times * part)) if times > 1 else times)
             if SYSTEM_BUCKETS:
                 common = Counter()
                 for n, i in enumerate(top[:60]):

@@ -48,6 +48,13 @@ KB_ROOM=22000
 KB_CHUNKS=0
 KB_MORE_CHUNKS=8
 KB_BUCKET_CHUNKS=1
+#    Graded buckets: 4,3,2 gives the best-matching bucket 4 times its number (or its minimum), the next 3, then 2, all others
+#    one. Longer or steeper: more depth where the match is best. Empty: all equal. Follow-ups are graded less, being smaller.
+KB_BUCKET_SHAPE=
+#    Sizes by match instead: this share of the answer goes to the buckets by how well each matches, one passage at least.
+#    0: off. KB_BUCKET_BOOST makes the buckets larger that hold what the session asked for (its sizes and systems).
+KB_BUCKET_POOL=0
+KB_BUCKET_BOOST=0
 KB_CAP=45000
 # 2. Number of buckets. Up: more different sources or systems in every answer. Down: more room for the best hits.
 KB_BUCKETS=7
@@ -57,6 +64,9 @@ KB_BUCKETS=7
 KB_BUCKETS_BY=source
 #    Beside them, one more for each of this many systems that the answer does not show yet. Up: more systems, less depth.
 KB_SYSTEM_BUCKETS=0
+#    KB_BUCKETS_BY=fits: a passage may fit several buckets, the best first. What it counts in its main, second and third one;
+#    as many buckets for a passage as there are numbers. It is shown once, however many it is in.
+KB_BUCKET_FITS=1
 # 3. Minimum per bucket, in characters; a passage is about 640. Up: more from every bucket, also when it fits badly.
 #    Down: a bucket shows only what earns its place. Below the size of a passage it does nothing.
 KB_BUCKET_MIN=700
@@ -73,6 +83,8 @@ KB_BUCKET_SHARED=off
 KB_BOOST=0.1
 #    type: the sizes also raise the kind of text they stand for (jira=3 raises every ticket), whatever source it came from.
 KB_SIZES_BY=source
+#    0 to 1: what a system counts that a passage only touches, beside those it is about. 0: not at all.
+KB_TOUCHES=0
 # 5. Words or meaning: 0 = word search only, 1 = search by meaning only. Up: better with other wording and look-alike
 #    documents. Down: better with exact names and error text.
 KB_RATIO=0.9
@@ -82,6 +94,9 @@ KB_MULTI=on
 # 6. Limits that seldom need a change: passages one file or ticket may give to an answer; the part of an answer for exact
 #    mentions (a ticket key, a file name); the raise for the job a session names; how many of the best passages are looked at.
 KB_PER_FILE=6
+#    A text copied from page to page, such as a reminder in every night's log. on: every copy may show. once: one copy, if the
+#    words are the same. dates: also if only dates and numbers differ. 0.5 to 1: also if this share of the words is the same.
+KB_REPEATS=on
 KB_EXACT_SHARE=0.2
 KB_JOB_BOOST=0.25
 KB_CONSIDERED=3000
