@@ -40,6 +40,7 @@ class Multi:
         onnxruntime.disable_telemetry_events()
         opt = onnxruntime.SessionOptions()
         opt.intra_op_num_threads = THREADS
+        opt.enable_cpu_mem_arena = False                # else it keeps the gigabytes a first big load needed
         weights = (MODEL / "model_int8.onnx").read_bytes()
         self.session = onnxruntime.InferenceSession(weights, opt, providers=["CPUExecutionProvider"])
         self.inputs = [i.name for i in self.session.get_inputs()]
