@@ -12,6 +12,7 @@ import numpy as np  # noqa: E402
 
 import multi  # noqa: E402
 import passages  # noqa: E402
+import records  # noqa: E402
 
 multi.GROUPS, multi.NEAR, multi.BEST, multi.EACH = 16, 6, 60, 10
 dice = np.random.default_rng(0)
@@ -80,4 +81,19 @@ for size in (16000, 5500):
     assert len(got["s0"]) > 5 * len(got.get("s1", [])) and size * 0.9 < used <= size, "the rest goes to the best, up to the return size"
 got = P.find("chiller pump", budget=16000, sizes={"s0": 1, "s1": 0, "s2": 1})
 assert not got.get("s1") and got["s2"], "a source of size 0 is left out"
+# buckets by type: sources that hold the same kind of text share one, however many they are
+for p, t in zip(P.items, ["faults"] * 40 + ["manuals"] * 80):
+    p["type"] = t
+passages.BUCKETS_BY, passages.BUCKETS = "type", 2
+first = P.find("chiller pump", budget=16000)
+assert sum(len(first.get(s, [])) for s in ("s1", "s2")) == 1, "one minimum for the type, not one per source"
+P.names = {"ted", "ag"}
+P.items[119]["systems"], P.items[0]["systems"] = {"ted"}, {"ag"}
+passages.SYSTEM_BUCKETS = 1
+P.scores = lambda text: [np.where(P.source == "s0", 9.0, 1.0) + np.arange(len(P.items)) * 1e-4 + np.where(np.arange(len(P.items)) == 0, 3, 0)]
+assert any("ag" in p["systems"] for v in P.find("chiller pump", budget=16000).values() for p in v)
+home = Path(records.DIR)
+home.mkdir(parents=True, exist_ok=True)
+(home / "types.json").write_text('{"gdocs": "Documents", "gdocs/x1": "procedures"}')
+assert records.types() == {"gdocs": "documents", "gdocs/x1": "procedures"} and "types.json" in records.stamp()
 print("ok")

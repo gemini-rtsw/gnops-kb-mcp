@@ -39,9 +39,23 @@ def about() -> str:
     return "\n".join(f"      {n}: {text.get(n, '')}".rstrip(": ") for n in (p.name.split(".")[0] for p in files()))
 
 
+def types() -> dict:
+    """What kind of text each source or document is, from types.json, which lies where about.json does:
+    {"<source>": "<type>", "<source>/<key>": "<type>"}. A document's own type goes before its source's. What is not
+    named has its source's name as type."""
+    out = {}
+    for d in (Path(os.environ.get("KB_DATA", "/data")) / "release", Path(DIR)):
+        try:
+            out.update({str(k): str(v).strip().lower() for k, v in json.loads((d / "types.json").read_text()).items()})
+        except (OSError, ValueError, AttributeError):
+            pass
+    return out
+
+
 def stamp() -> str:
-    """Changes when a source file does."""
-    return "|".join(f"{p.name}:{p.stat().st_mtime_ns}:{p.stat().st_size}" for p in files())
+    """Changes when a source file or the list of types does."""
+    also = [p for d in (Path(os.environ.get("KB_DATA", "/data")) / "release", Path(DIR)) if (p := d / "types.json").exists()]
+    return "|".join(f"{p.name}:{p.stat().st_mtime_ns}:{p.stat().st_size}" for p in [*files(), *also])
 
 
 def load(paths: list[Path] | None = None):

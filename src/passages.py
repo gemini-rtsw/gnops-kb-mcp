@@ -12,6 +12,8 @@ Tags. system: what the source says (a note's folder, a record's systems), plus e
 with none belongs to every system. job: reboot, restart, install ... guessed from the words. A person overrides the
 guess in a note's text, for a file or for one section:
     tags: job=reboot; system=ted,ag            (in the file header)
+type: what kind of text it is, whatever source it came from: notes, faults, procedures, manuals ... (records.types); a person
+sets it for a note with tags: type=procedures
 from: where a text came from before it was a note, e.g. from=scratch-pad (pad.py). It is shown with the piece, and changes nothing in the search.
     <!-- tags: job=reboot; system=ted,ag -->   (under a heading)
 
@@ -66,8 +68,9 @@ ROOM = int(notes.number("KB_ROOM", 22000))       # characters of passages in one
 # buckets x minimum is the breadth of an answer; what is left of the return size goes to the best hits wherever they are.
 ONE = os.environ.get("KB_ONE_RANKING", "off").strip().lower() == "on"
 SIZE = int(notes.number("KB_FIRST", 8000))       # the return size BUCKETS is meant for; a smaller answer has fewer
-BUCKETS_BY = os.environ.get("KB_BUCKETS_BY", "source").strip().lower()     # source, tags (systems and sources) or off
+BUCKETS_BY = os.environ.get("KB_BUCKETS_BY", "source").strip().lower()     # type (records.types), source, tags (systems and sources) or off
 BUCKETS = int(notes.number("KB_BUCKETS", 7))
+SYSTEM_BUCKETS = int(notes.number("KB_SYSTEM_BUCKETS", 0))      # beside them: one more for each of the best systems not shown yet
 BUCKET_MIN = int(notes.number("KB_BUCKET_MIN", 700))
 BOOST = notes.number("KB_BOOST", 0.1)
 RATIO = notes.number("KB_RATIO", 0.9)            # 0: word search only, 1: meaning only
@@ -189,10 +192,10 @@ def _piece(source: str, path: str, where: str, text: str, date: str, home: str, 
     full, human = f"{where}\n{text}", human or {}
     also = {x.lower() for x in names.findall(full)} if names else set()
     return {"id": hashlib.sha256(f"{path}\0{full}".encode()).hexdigest()[:8],
-            "source": source, "date": date, "path": path, "where": where, "text": text, "home": home,
+            "source": source, "type": min(human.get("type", ()), default=""), "date": date, "path": path, "where": where, "text": text, "home": home,
             "systems": human.get("system") or (set(systems) | also) - {""},
             "jobs": human.get("job") or {j for j, rx in JOB_RX.items() if rx.search(full)},
-            "human": bool(human.keys() - {"from"}), "from": sorted(human.get("from", ())),
+            "human": bool(human.keys() - {"from", "type"}), "from": sorted(human.get("from", ())),
             "mark": mark, "fixes": fixes or [], "exact": {x.lower() for x in EXACT.findall(full)}}
 
 
@@ -279,6 +282,9 @@ class Passages:
         self.vec = None                     # words answer at once; add_vectors() follows
         self.many = None                    # the same for multi.py
         self.source = np.array([p["source"] for p in self.items])
+        types = records.types()             # not kept in the index: a corrected type counts at the next load
+        for p in self.items:
+            p["type"] = p["type"] or types.get(p["path"]) or types.get(p["source"]) or p["source"]
         self.by_exact: dict[str, list[int]] = defaultdict(list)
         for i, p in enumerate(self.items):
             for x in p["exact"]:
@@ -494,7 +500,13 @@ class Passages:
         none = {c for c, w in (sizes or {}).items() if w == 0}          # left out, also from the buckets; exact mentions stay
         ranked = np.where(np.isin(self.source, list(none)), 0, both) if none else both
         top = [i for i in np.argsort(-ranked, kind="stable")[:3000].tolist() if ranked[i] > 0]
-        tags = {i: {self.items[i]["source"], *(self.items[i]["systems"] & self.names)} for i in top}
+        systems_of = {i: self.items[i]["systems"] & self.names for i in top}
+        def labels(i: int) -> set:
+            p = self.items[i]
+            if BUCKETS_BY == "type/system":
+                return {f"{p['type']}/{s}" for s in systems_of[i] or [""]}
+            return {p["type"]} if BUCKETS_BY == "type" else {p["source"], *systems_of[i]}
+        tags = {i: labels(i) for i in top}
         used, files, got, left = set(), Counter(), {}, budget
 
         def take(i: int, room: int, key: str = "") -> int:
@@ -525,13 +537,26 @@ class Passages:
                     common[t] += 1 / (10 + n)
             names = sorted(set(self.source.tolist()) - none, key=lambda c: (-common[c], c)) if BUCKETS_BY == "source" else \
                 [t for t, _ in common.most_common()]
-            for t in names[:buckets]:
+
+            def fill(t: str, of: dict) -> None:
                 room = BUCKET_MIN
-                for i in [i for i in top if t in tags[i]][:150]:
+                for i in [i for i in top if t in of[i]][:150]:
                     if room < 150:
                         break
                     if self.items[i]["id"] not in used:
                         room -= take(i, room)
+            for t in names[:buckets]:
+                fill(t, tags)
+            if SYSTEM_BUCKETS:
+                common = Counter()
+                for n, i in enumerate(top[:60]):
+                    for t in systems_of[i]:
+                        common[t] += 1 / (10 + n)
+                more = round(SYSTEM_BUCKETS * min(1, budget / SIZE))
+                for t, _ in common.most_common():
+                    if more and not any(t in p["systems"] for v in got.values() for _, p in v):
+                        fill(t, systems_of)
+                        more -= 1
         for i in top:
             if left < 150:
                 break
