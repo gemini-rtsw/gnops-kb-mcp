@@ -148,6 +148,12 @@ for p in P.items:
     p["fits"] = [p["type"], "faults" if p["type"] == "manuals" else "manuals"]
 ids = [p["id"] for p in ask()]
 assert len(ids) == len(set(ids)) == 10, "in two buckets, shown once"
+passages.GRADES = [1, 0.7, 0.4]
+for p in P.items:
+    p["fits"] = {p["type"]: 3, "nights": 1} if p["type"] == "faults" else {}
+got = ask()
+assert len(got) == 10 and len({p["id"] for p in got}) == 10, "none is allowed: no bucket, and still found"
+passages.GRADES = [1, 1, 1]
 for p in P.items:
     del p["fits"]
 passages.BUCKETS_BY, passages.FITS = "type", [1]

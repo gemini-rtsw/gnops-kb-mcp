@@ -97,6 +97,8 @@ REPEATS = os.environ.get("KB_REPEATS", "on").strip().lower()  # a text copied fr
 #                                                 the same; dates = also when only dates and numbers differ; 0.5 to 1 = also when this share of the words is the same
 FITS = [float(x) for x in os.environ.get("KB_BUCKET_FITS", "1").replace(",", " ").split()]         # KB_BUCKETS_BY=fits: what a passage counts in its main
 #                                                 bucket, in its second, its third; as many buckets for a passage as there are numbers
+GRADES = [float(x) for x in os.environ.get("KB_BUCKET_GRADES", "1,1,1").replace(",", " ").split()]       # and by how well it fits: 3 (what it is about),
+#                                                 2 (a good part of it), 1 (touches it)
 DAY = re.compile(r"^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*$")
 RATIO = notes.number("KB_RATIO", 0.9)            # 0: word search only, 1: meaning only
 MULTI = notes.number("KB_MULTI", 1)              # meaning by multi.py; off, or without its model: by embed.py, and then RATIO is at most 0.5,
@@ -549,7 +551,7 @@ class Passages:
             if BUCKETS_BY == "type/asked":        # what is about the systems asked for has buckets of its own
                 return {p["type"] + ("/asked" if asked_for & (systems_of[i] | (p.get("touches", NONE) if TOUCHES else NONE)) else "")}
             if BUCKETS_BY == "fits":              # the buckets it fits, the best first
-                return set((p.get("fits") or [p["type"]])[:len(FITS)])
+                return set(list(p.get("fits", [p["type"]]))[:len(FITS)])          # fits: names, or {name: 3, 2 or 1}; empty: no bucket
             if BUCKETS_BY == "types":             # a passage may be of a second type; it counts once
                 return {p["type"], p.get("also") or p["type"]}
             if BUCKETS_BY == "type+system":
@@ -560,7 +562,9 @@ class Passages:
         def fit_of(i: int, t: str) -> float:
             """What a passage counts in this bucket: most in its main one."""
             fits = self.items[i].get("fits") if BUCKETS_BY == "fits" else None
-            return FITS[fits.index(t)] if fits and t in fits[:len(FITS)] else 1
+            if not fits or t not in list(fits)[:len(FITS)]:
+                return 1
+            return FITS[list(fits).index(t)] * (GRADES[3 - fits[t]] if isinstance(fits, dict) else 1)
         used, files, got, left, cap = set(), Counter(), {}, count or budget, CAP
         once = "" if REPEATS in ("on", "") else REPEATS if REPEATS in ("once", "dates") else float(REPEATS)
 

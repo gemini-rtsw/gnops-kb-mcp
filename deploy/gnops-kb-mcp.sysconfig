@@ -67,6 +67,8 @@ KB_SYSTEM_BUCKETS=0
 #    KB_BUCKETS_BY=fits: a passage may fit several buckets, the best first. What it counts in its main, second and third one;
 #    as many buckets for a passage as there are numbers. It is shown once, however many it is in.
 KB_BUCKET_FITS=1
+#    And what it counts by how well it fits: 3 (what it is about), 2 (a good part of it), 1 (touches it).
+KB_BUCKET_GRADES=1,1,1
 # 3. Minimum per bucket, in characters; a passage is about 640. Up: more from every bucket, also when it fits badly.
 #    Down: a bucket shows only what earns its place. Below the size of a passage it does nothing.
 KB_BUCKET_MIN=700
