@@ -87,6 +87,13 @@ for p, t in zip(P.items, ["faults"] * 40 + ["manuals"] * 80):
 passages.BUCKETS_BY, passages.BUCKETS = "type", 2
 first = P.find("chiller pump", budget=16000)
 assert sum(len(first.get(s, [])) for s in ("s1", "s2")) == 1, "one minimum for the type, not one per source"
+crowd = P.scores                                          # a type with nothing among the best 60 still gets its minimum
+P.items += [dict(P.items[i], id=f"more{i}", path=f"s0/more{i}.md") for i in range(40)]
+P.source = np.array([p["source"] for p in P.items])
+seen = P.find("chiller pump", budget=16000)
+assert any(p["type"] == "manuals" for v in seen.values() for p in v), "a type is not lost because another one fills the best 60"
+del P.items[120:]
+P.source, P.scores = np.array([p["source"] for p in P.items]), crowd
 P.names = {"ted", "ag"}
 P.items[119]["systems"], P.items[0]["systems"] = {"ted"}, {"ag"}
 passages.SYSTEM_BUCKETS = 1

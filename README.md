@@ -132,7 +132,8 @@ line per system, and asks for the rest:
   | `KB_MORE` | 5500 | characters of passages in each follow-up |
   | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
   | `KB_ONE_RANKING` | `off` | one ranking with a minimum per bucket |
-  | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is, how many, characters guaranteed to each |
+  | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is (`source`, `type` from `types.json`, `tags`, `off`), how many, characters guaranteed to each |
+  | `KB_SYSTEM_BUCKETS` | 0 | beside them: one more for each of the best systems that the answer does not show yet |
   | `KB_BOOST`, `KB_RATIO` | 0.1, 0.9 | how much the session's sizes and systems count; words (0) or meaning (1) |
   | `KB_MULTI` | `on` | with one ranking: search by meaning with multi-vector |
   | `KB_LIMIT` | 24000 | characters of one whole answer, warnings included |

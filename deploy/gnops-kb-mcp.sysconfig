@@ -42,8 +42,11 @@ KB_LIMIT=24000
 # 2. Number of buckets. Up: more different sources or systems in every answer. Down: more room for the best hits.
 KB_BUCKETS=7
 #    Follow-ups, being smaller, have fewer in proportion. What a bucket is: source (notes, faults, tickets ...),
+#    type (what kind of text it is, whatever source it came from; set in types.json beside the sources; use 11 buckets),
 #    tags (the most common systems and sources among the first results) or off (no guaranteed space at all).
 KB_BUCKETS_BY=source
+#    Beside them, one more for each of this many systems that the answer does not show yet. Up: more systems, less depth.
+KB_SYSTEM_BUCKETS=0
 # 3. Minimum per bucket, in characters; a passage is about 640. Up: more from every bucket, also when it fits badly.
 #    Down: a bucket shows only what earns its place. Below the size of a passage it does nothing.
 KB_BUCKET_MIN=700

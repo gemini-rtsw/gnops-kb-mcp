@@ -535,8 +535,11 @@ class Passages:
             for n, i in enumerate(top[:60]):
                 for t in tags[i]:
                     common[t] += 1 / (10 + n)
-            names = sorted(set(self.source.tolist()) - none, key=lambda c: (-common[c], c)) if BUCKETS_BY == "source" else \
-                [t for t, _ in common.most_common()]
+            if BUCKETS_BY == "tags":
+                names = [t for t, _ in common.most_common()]
+            else:                                 # also those with nothing among the best 60: they are the ones that get drowned out
+                every = set(self.source.tolist()) - none if BUCKETS_BY == "source" else {t for i in top for t in tags[i]}
+                names = sorted(every, key=lambda c: (-common[c], c))
 
             def fill(t: str, of: dict) -> None:
                 room = BUCKET_MIN
