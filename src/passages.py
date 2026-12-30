@@ -334,7 +334,10 @@ class Passages:
             model.refill()
             self.vec = model.passages(self.texts()) if self.items else None
         if ONE and MULTI and self.items and (model := multi.load()):
-            self.many = model.passages(self.texts(), self.source)
+            try:
+                self.many = model.passages(self.texts(), self.source)
+            except OSError as e:                # the files can't be written (another process holds them, a full disk): one vector per passage
+                print(f"multi-vector left out until the next index: {type(e).__name__}: {e}", flush=True)
 
     def _bm25(self, tokens: list[str]):
         n, out = len(self.items), np.zeros(len(self.items), "float32")

@@ -12,28 +12,37 @@ exact score only for the BEST of them, and the best of each source.
 The model (answerai-colbert-small-v1, Apache-2.0) must be fed as it was trained: a marker after the first token, 1 for a
 question and 2 for a passage; the question filled up with [MASK]; punctuation in passages left out.
 Files in KB_DATA/multi: <model>.i8, the vectors one after the other; <model>.npz, whose they are, how many each has and
-the group of each; <model>.groups.npy, the middle of each group, made once from the first big load.
+the group of each; <model>.groups.npy, the middle of each group, made once from the first big load. More than one process
+may use them (`server.py --index` beside a running server): <model>.lock lets one write at a time, for the seconds it takes.
 """
 
+import fcntl
 import hashlib
 import json
 import os
 import string
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
+
+import shelf
 
 MODEL = Path(os.environ.get("COLBERT_DIR", Path(__file__).resolve().parent / "colbert"))
 CACHE = Path(os.environ.get("MULTI_CACHE", Path(os.environ.get("KB_DATA", "/data")) / "multi"))
 THREADS = int(os.environ.get("EMBED_THREADS") or max(1, min(8, (os.cpu_count() or 2) // 2)))
 WIDE, MOST, BATCH, SAVE, SLICE = 96, 512, 32, 2048, 3000     # numbers a vector; tokens read; texts at once; texts a save; vectors a slice
 MASK = 103
+WAIT = 900                                                    # seconds to wait for another process that writes; making the groups takes minutes
 GROUPS, NEAR, BEST, EACH = 4096, 24, 6000, 400
 
 
 class Multi:
+    release = True                                      # look there for vectors before making them
+
     def __init__(self):
         import onnxruntime
         import tokenizers
@@ -77,11 +86,34 @@ class Multi:
             return
         self.keys, self.count, self.rows, self.code = {k: i for i, k in enumerate(keys)}, count, np.asarray(rows[:total]), code
 
-    def _append(self, keys: list[str], vectors: list) -> None:
-        """The vectors first, then the list that names them: cut short in between, the list still fits."""
+    @contextmanager
+    def _writing(self):
+        """One process at a time. The system frees the lock when its holder ends, however it ends. Whoever gets it reads the
+        files again first: another may have added to them."""
         CACHE.mkdir(parents=True, exist_ok=True)
+        with open(CACHE / f"{self.name}.lock", "a") as f:
+            end = time.monotonic() + WAIT
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > end:
+                        raise TimeoutError("another process has been writing the multi-vector files for too long") from None
+                    time.sleep(0.1)
+            self._open()
+            yield
+
+    def _append(self, keys: list[str], vectors: list, codes: list | None = None) -> None:
+        """The vectors first, then the list that names them: cut short in between, the list still fits. Inside _writing()."""
+        new = [i for i, k in enumerate(keys) if k not in self.keys]
+        if not new:
+            return
+        keys, vectors, codes = [keys[i] for i in new], [vectors[i] for i in new], codes and [codes[i] for i in new]
         where = CACHE / f"{self.name}.i8"
         have = int(self.count.sum())
+        if not have:
+            where.unlink(missing_ok=True)              # started over in a new file: who still reads the old one keeps it
         with open(where, "r+b" if where.exists() else "w+b") as f:
             f.truncate(have * WIDE)
             f.seek(0, 2)
@@ -90,7 +122,7 @@ class Multi:
         count = np.concatenate([self.count, np.array([len(v) for v in vectors], "int64")])
         code = self.code
         if self.middle is not None and len(code) == have:
-            code = np.concatenate([code, self._nearest(np.concatenate(vectors))])
+            code = np.concatenate([code, *(codes or [self._nearest(np.concatenate(vectors))])])
         self._list(list(self.keys) + keys, count, code)
 
     def _list(self, names: list[str], count, code) -> None:
@@ -99,12 +131,35 @@ class Multi:
         tmp.replace(CACHE / f"{self.name}.npz")
         self._open()
 
+    def use(self, groups) -> None:
+        """Take these groups if there are none yet. Two sets don't mix: a vector's group is a number in one of them.
+        Inside _writing()."""
+        if self.middle is None:
+            self.middle = groups
+            self._save_groups()
+            if len(self.keys):
+                self._list(list(self.keys), self.count, self._nearest(self.rows))
+
+    def add(self, keys: list[str], vectors: list, codes: list, groups) -> None:
+        """Vectors made elsewhere with this model."""
+        with self._writing():
+            self.use(groups)
+            self._append(keys, vectors, codes if np.array_equal(self.middle, groups) else None)
+
+    def _save_groups(self) -> None:
+        tmp = CACHE / f"{self.name}.{os.getpid()}.tmp.npy"
+        np.save(tmp, self.middle)
+        tmp.replace(CACHE / f"{self.name}.groups.npy")
+
     def _nearest(self, rows):
         """The group of each vector."""
         turned = self.middle.T
         cuts = range(0, len(rows), SLICE)
         got = self.pool.map(lambda a: np.argmax(rows[a:a + SLICE].astype("float32") @ turned, axis=1).astype("uint16"), cuts)
         return np.concatenate([np.zeros(0, "uint16"), *got])
+
+    def _ungrouped(self) -> bool:
+        return len(self.code) != len(self.rows) and len(self.rows) >= 100 * GROUPS
 
     def _group(self) -> None:
         """Make the groups, once: a few minutes for 40 million vectors."""
@@ -118,9 +173,7 @@ class Multi:
             at = np.flatnonzero(np.diff(code[order], prepend=-1))
             self.middle[code[order][at]] = np.add.reduceat(some[order].astype("float32"), at, axis=0)
             self.middle /= np.maximum(np.linalg.norm(self.middle, axis=1, keepdims=True), 1e-9)
-        tmp = CACHE / f"{self.name}.{os.getpid()}.tmp.npy"
-        np.save(tmp, self.middle)
-        tmp.replace(CACHE / f"{self.name}.groups.npy")
+        self._save_groups()
         self._list(list(self.keys), self.count, self._nearest(self.rows))
 
     # --- the model
@@ -160,13 +213,22 @@ class Multi:
         """Makes what is missing and returns what scores() needs for these texts, each of one source."""
         with self.lock:
             want = [hashlib.sha256(t.encode()).hexdigest()[:20] for t in texts]
-            new = list({k: t for k, t in zip(want, texts) if k not in self.keys}.items())
-            for at in range(0, len(new), SAVE):
-                part = new[at:at + SAVE]
-                self._append([k for k, _ in part], self._embed([t for _, t in part]))
-                print(f"multi-vector: {at + len(part)} of {len(new)} new passages", flush=True)
-            if len(self.code) != len(self.rows) and len(self.rows) >= 100 * GROUPS:
-                self._group()
+            if any(k not in self.keys for k in want):
+                self._open()                           # another process may have made them
+            if self.release:
+                shelf.take(self, dict(zip(want, texts)), CACHE)
+            made = 0
+            while new := list({k: t for k, t in zip(want, texts) if k not in self.keys}.items()):
+                part = new[:SAVE]
+                vectors = self._embed([t for _, t in part])        # the slow part, without the lock
+                with self._writing():
+                    self._append([k for k, _ in part], vectors)
+                made += len(part)
+                print(f"multi-vector: {made} of {made + len(new) - len(part)} new passages", flush=True)
+            if self._ungrouped():
+                with self._writing():
+                    if self._ungrouped():
+                        self._group()
             place = np.array([self.keys[k] for k in want], "int64")
             got = {"place": place, "rows": self.rows, "count": self.count, "end": np.cumsum(self.count), "middle": None}
             if len(self.code) == len(self.rows) and self.middle is not None:
