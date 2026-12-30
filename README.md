@@ -101,7 +101,9 @@ line per system, and asks for the rest:
 - **Multi-vector** (`src/multi.py`, on with one ranking, `KB_MULTI=off`): one vector per word piece instead of one per
   passage, by a second open model in the image (answerai-colbert-small-v1, 34 MB, Apache-2.0). Kept in
   `$KB_DATA/multi`: 4 GB for 275,000 passages, made once (one to two hours), then only what is new. Outside the image the two
-  files go in `COLBERT_DIR`. `/health` says which search by meaning runs.
+  files go in `COLBERT_DIR`. `/health` says which search by meaning runs. Put `$KB_DATA/multi` on an SSD, or name another
+  folder in `MULTI_CACHE`: from cold hard disks a search took 17 s, from an SSD under 2 s, and 0.6 s once in memory.
+  With it the server takes about 5 GB of memory for 311,000 passages.
 - **Confidence** (`src/confidence.py`, off, `KB_CONFIDENCE=on`): passages a person reported wrong
   rank lower until they are corrected.
 - **Scratch pad** (`src/pad.py`, `src/pad_tools.py`, on, `KB_PAD=off`): short-term memory that all sessions of one person
