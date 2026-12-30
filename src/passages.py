@@ -491,7 +491,9 @@ class Passages:
             both = both * (1 + BOOST * near)
         if job:
             both = both * np.where([job in p["jobs"] for p in self.items], 1.25, 1)
-        top = [i for i in np.argsort(-both, kind="stable")[:3000].tolist() if both[i] > 0]
+        none = {c for c, w in (sizes or {}).items() if w == 0}          # left out, also from the buckets; exact mentions stay
+        ranked = np.where(np.isin(self.source, list(none)), 0, both) if none else both
+        top = [i for i in np.argsort(-ranked, kind="stable")[:3000].tolist() if ranked[i] > 0]
         tags = {i: {self.items[i]["source"], *(self.items[i]["systems"] & self.names)} for i in top}
         used, files, got, left = set(), Counter(), {}, budget
 
@@ -521,7 +523,7 @@ class Passages:
             for n, i in enumerate(top[:60]):
                 for t in tags[i]:
                     common[t] += 1 / (10 + n)
-            names = sorted(set(self.source.tolist()), key=lambda c: (-common[c], c)) if BUCKETS_BY == "source" else \
+            names = sorted(set(self.source.tolist()) - none, key=lambda c: (-common[c], c)) if BUCKETS_BY == "source" else \
                 [t for t, _ in common.most_common()]
             for t in names[:buckets]:
                 room = BUCKET_MIN

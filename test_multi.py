@@ -78,4 +78,6 @@ for size in (16000, 5500):
     used = sum(len(p["text"]) + len(p["where"]) for v in got.values() for p in v)
     assert len(got) == (3 if size == 16000 else 2), "every bucket shows its best; a smaller answer has fewer buckets"
     assert len(got["s0"]) > 5 * len(got.get("s1", [])) and size * 0.9 < used <= size, "the rest goes to the best, up to the return size"
+got = P.find("chiller pump", budget=16000, sizes={"s0": 1, "s1": 0, "s2": 1})
+assert not got.get("s1") and got["s2"], "a source of size 0 is left out"
 print("ok")
