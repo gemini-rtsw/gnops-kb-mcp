@@ -1,6 +1,7 @@
 # Host-specific settings, passed to the container as environment variables.
-# Kept across upgrades (%config(noreplace)). Restart after editing:
-#   systemctl restart gnops-kb-mcp
+# Kept across upgrades (%config(noreplace)). After editing run
+#   sudo gnops-kb-mcp-setup
+# It loads what the new settings need while the server still answers, then restarts it.
 
 # MCP endpoint: http://<this host>:MCP_PORT/mcp
 MCP_PORT=8002

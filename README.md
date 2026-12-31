@@ -96,8 +96,8 @@ line per system, and asks for the rest:
   replaced, and running the installer again goes on from there (a file cut short starts over, at most 1 GB).
 - **After a restart** of the container or the computer the server reads its index from disk again, a minute or so. It answers
   in that time, by words only, and every answer says that it is partial. `/health` says `"search": "loading"`, what it is
-  doing (`loading`) and what the search by meaning runs on now (`meaning`). A server started without the step above, as the RPM
-  does, loads everything in this state, which can take hours. Notes merged meanwhile are fetched every `REFRESH_SECONDS`
+  doing (`loading`) and what the search by meaning runs on now (`meaning`). A server started without the step above
+  loads everything in this state, which can take hours. Notes merged meanwhile are fetched every `REFRESH_SECONDS`
   and found by words; the search by meaning gets them right after the load.
 - **Searching in steps** (`src/start_task.py`, on, `KB_FOLLOW=off`): a first search (`start_task`, or
   `find` with `step` 0) returns 8,000 characters of passages and ends by asking for a follow-up;
@@ -213,11 +213,23 @@ calls: core parts read, searches, notes opened, refused calls; every call is als
 ```
 sudo dnf install gnops-kb-mcp
 sudo vi /etc/sysconfig/gnops-kb-mcp      # NOTES_REMOTE, GITHUB_TOKEN, port
-sudo systemctl enable --now gnops-kb-mcp
+sudo gnops-kb-mcp-setup                  # loads everything, then starts the service
 ```
 
-The unit runs `ghcr.io/gemini-rtsw/gnops-kb-mcp:<version>-git<hash>` with
-`--read-only`; the notes checkout lives in `/var/lib/gnops-kb-mcp`.
+- **The package itself loads nothing:** a `dnf` transaction should not wait for 5 GB. `gnops-kb-mcp-setup` does, and shows how
+  far it is. It starts the service only when all is loaded, and enables it for reboots. With the search by category the
+  first load takes from 20 minutes to hours; run it in `tmux` or `screen`. With `CORE_MODE=full` there is nothing to load.
+- **Upgrade:** `sudo dnf upgrade gnops-kb-mcp`, then `sudo gnops-kb-mcp-setup`. The old version keeps answering until the new
+  one is loaded. Needs memory for both, about 6 GB more than the server uses.
+- **After a change of the settings:** `sudo gnops-kb-mcp-setup` too, not only a restart.
+- **If the load fails** nothing changes. The command says why; run it again and it goes on from there.
+- **Restart or reboot:** the service starts the last version that was loaded completely, named in
+  `/var/lib/gnops-kb-mcp-setup/image.env`, also when a newer package is installed but not loaded yet. It reads its index from disk
+  first, a minute or so, and says in its answers that they are partial. Without that file the service does not start
+  ("assertion failed"): run the setup command.
+
+The service runs `ghcr.io/gemini-rtsw/gnops-kb-mcp:<version>-git<hash>` with
+`--read-only`; the notes checkout and the search data live in `/var/lib/gnops-kb-mcp`.
 
 ## Connect (each person, once)
 
