@@ -12,6 +12,9 @@ Tags. system: what the source says (a note's folder, a record's systems), plus e
 with none belongs to every system. job: reboot, restart, install ... guessed from the words. A person overrides the
 guess in a note's text, for a file or for one section:
     tags: job=reboot; system=ted,ag            (in the file header)
+type: what kind of text it is: a category of the site's list (categories.py). The session that saves a note chooses it, for the
+file or a section, because it knows the whole job:   tags: type=recovery; system=ted; touches=ag; job=reboot
+touches: systems the text only mentions or has an effect on, beside those it is about (system).
 from: where a text came from before it was a note, e.g. from=scratch-pad (pad.py). It is shown with the piece, and changes nothing in the search.
     <!-- tags: job=reboot; system=ted,ag -->   (under a heading)
 
@@ -44,6 +47,7 @@ from array import array
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import categories
 import confidence
 import embed
 import lookup
@@ -51,28 +55,60 @@ import multi
 import notes
 import numpy as np
 import records
+import short_forms
 
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
 EVERY = 2                    # in each category, files that belong to every system (no system tag) that get one passage first
-PER_FILE = 6                 # passages one file or record may give to an answer. Measured 2026-12-28: 4 shows 213 of 339 points, 6 220, 12 221
+PER_FILE = int(notes.number("KB_PER_FILE", 6))      # passages one file or record may give to an answer. Measured 2026-12-28: 4 shows 213 of 339 points, 6 220, 12 221
 OTHER = 1 / 3                # the part of a category's room that another system's pieces may use
 DEEP = 200                   # pieces each of the two searches may put forward in each category
 MATCH = notes.number("KB_MATCH", 8)     # room by match: the weight the session gave a category is multiplied by (the category's
 #                                         best match / the best match of any category) ** MATCH. off: the session's weights
 #                                         stand exactly as given. Measured 2026-12-28 with 8: 234 against 221 of 339 points
-LIMIT = int(notes.number("KB_LIMIT", 24000))     # characters of one answer: Claude Code shows about 25k of a tool result
+LIMIT = int(notes.number("KB_LIMIT", 24000))     # characters of one answer, warnings included; with KB_CHUNKS, CAP + 3000
 ROOM = int(notes.number("KB_ROOM", 22000))       # characters of passages in one answer, for all categories together
 # One ranking over everything, with a guaranteed minimum per bucket (find_one). off: a fixed room per category.
 # buckets x minimum is the breadth of an answer; what is left of the return size goes to the best hits wherever they are.
 ONE = os.environ.get("KB_ONE_RANKING", "off").strip().lower() == "on"
 SIZE = int(notes.number("KB_FIRST", 8000))       # the return size BUCKETS is meant for; a smaller answer has fewer
-BUCKETS_BY = os.environ.get("KB_BUCKETS_BY", "source").strip().lower()     # source, tags (systems and sources) or off
+BUCKETS_BY = os.environ.get("KB_BUCKETS_BY", "source").strip().lower()     # category (categories.py), type (records.types), source,
+#                                                                            tags (systems and sources) or off
+BUCKETS_BY = "fits" if BUCKETS_BY == "category" else BUCKETS_BY      # "fits": the categories a passage fits, the best first
 BUCKETS = int(notes.number("KB_BUCKETS", 7))
+SYSTEM_BUCKETS = int(notes.number("KB_SYSTEM_BUCKETS", 0))      # beside them: one more for each of the best systems not shown yet
 BUCKET_MIN = int(notes.number("KB_BUCKET_MIN", 700))
+# By number of passages instead of characters: each passage whole, none left out for being long. 0: by characters.
+CHUNKS = int(notes.number("KB_CHUNKS", 0))                      # passages in a first search
+MORE_CHUNKS = int(notes.number("KB_MORE_CHUNKS", 8))            # ... in each follow-up
+BUCKET_CHUNKS = int(notes.number("KB_BUCKET_CHUNKS", 1))        # ... that each bucket is sure of
+BUCKET_SHAPE = [float(x) for x in os.environ.get("KB_BUCKET_SHAPE", "").replace(",", " ").split()]       # graded: "4,3,2" gives the
+#                                                 best-matching bucket 4 times BUCKET_CHUNKS (or BUCKET_MIN), the next 3, then 2; the others once
+CAP = int(notes.number("KB_CAP", 45000))        # with KB_CHUNKS: characters where a search stops taking more. Only a safety net: Claude Code
+#                                                 gave results of 48,500 characters whole and put those of 63,000 in a file (seen in December 2026)
+EXACT_SHARE = notes.number("KB_EXACT_SHARE", 0.2)               # the part of an answer that exact mentions (a key, a file) may use
+JOB_BOOST = notes.number("KB_JOB_BOOST", 0.25)                  # a passage for the job the session named is raised by this share
+CONSIDERED = int(notes.number("KB_CONSIDERED", 3000))           # best passages looked at, for the buckets and the rest
+BUCKET_BEST = os.environ.get("KB_BUCKET_BEST", "off").strip().lower() == "on"                # a bucket's best passage is taken even if it is longer than BUCKET_MIN
+BUCKET_GOOD = notes.number("KB_BUCKET_GOOD", 0)                # a bucket gets its room only if its best passage has this share of the top score
+BUCKET_SHARED = os.environ.get("KB_BUCKET_SHARED", "off").strip().lower() == "on"            # a passage already taken counts in each of its buckets
+BUCKET_NAMED = notes.number("KB_BUCKET_NAMED", 0)              # inside a bucket, a passage of a system the session named is raised by this share
+TOUCHES = notes.number("KB_TOUCHES", 0)                        # a system a passage only touches counts this much of one it is about, 0 to 1
+SIZES_BY = os.environ.get("KB_SIZES_BY", "source").strip().lower()       # type: the session's sizes raise a type of text as well as a source
+KIND_OF = {"faults": "faults", "logs": "logs", "tickets": "jira", "manuals": "manuals", "procedures": "quickfix", "notes": "notes"}
 BOOST = notes.number("KB_BOOST", 0.1)
+BUCKET_BOOST = notes.number("KB_BUCKET_BOOST", 0)              # what the session asked for (its sizes and systems) makes a bucket larger, not only its passages higher
+BUCKET_POOL = notes.number("KB_BUCKET_POOL", 0)                # this share of an answer goes to the buckets by how well each matches, at least one passage each
+REPEATS = os.environ.get("KB_REPEATS", "on").strip().lower()  # a text copied from page to page: on = every copy may show; once = one copy, if the words are
+#                                                 the same; dates = also when only dates and numbers differ; 0.5 to 1 = also when this share of the words is the same
+FITS = [float(x) for x in os.environ.get("KB_BUCKET_FITS", "1").replace(",", " ").split()]         # KB_BUCKETS_BY=category: what a passage counts in its main
+#                                                 bucket, in its second, its third; as many buckets for a passage as there are numbers
+GRADES = [float(x) for x in os.environ.get("KB_BUCKET_GRADES", "1,1,1").replace(",", " ").split()]       # and by how well it fits: 3 (what it is about),
+#                                                 2 (a good part of it), 1 (touches it)
+DAY = re.compile(r"^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|mon|tue|wed|thu|fri|sat|sun)[a-z]*$")
 RATIO = notes.number("KB_RATIO", 0.9)            # 0: word search only, 1: meaning only
 MULTI = notes.number("KB_MULTI", 1)              # meaning by multi.py; off, or without its model: by embed.py, and then RATIO is at most 0.5,
 #                                                  which is best for it (test of 2026-12-29)
+NONE = frozenset()
 NOTES = "notes"              # the category of the pieces cut from the notes repo. Searching treats it as any other;
                              # the name is used only where a person's edit is concerned (submit check, corrections): notes can be edited
 JOBS = {
@@ -103,6 +139,24 @@ def _tags(text: str) -> dict:
         if v.strip():
             out[k.strip().lower()] = {x.strip().lower() for x in v.split(",") if x.strip()}
     return out
+
+
+def sections(title: str, meta: dict, body: str):
+    """A note's sections: (title and headings, text without its tag line, the tags a person or session gave it)."""
+    filetags, trail = _tags(str(meta.get("tags", ""))), []
+    for sec in re.split(r"(?m)^(?=#{1,4} )", body):
+        if not sec.strip():
+            continue
+        first, _, rest = sec.partition("\n")
+        if first.startswith("#"):
+            level = len(first) - len(first.lstrip("#"))
+            trail = trail[:max(level - 2, 0)] + ([first.lstrip("# ").strip()] if level > 1 else [])
+        else:
+            rest = sec
+        if re.match(r"(notes )?index\b|sources\b|related notes", trail[-1] if trail else "", re.I):
+            continue                  # a list of files is not knowledge
+        own = TAGLINE.search(rest)
+        yield " > ".join([title, *trail]), TAGLINE.sub("", rest).strip(), {**filetags, **(_tags(own[1]) if own else {})}
 
 
 def weights(text: str) -> dict:
@@ -189,10 +243,10 @@ def _piece(source: str, path: str, where: str, text: str, date: str, home: str, 
     full, human = f"{where}\n{text}", human or {}
     also = {x.lower() for x in names.findall(full)} if names else set()
     return {"id": hashlib.sha256(f"{path}\0{full}".encode()).hexdigest()[:8],
-            "source": source, "date": date, "path": path, "where": where, "text": text, "home": home,
-            "systems": human.get("system") or (set(systems) | also) - {""},
+            "source": source, "type": min(human.get("type", ()), default=""), "date": date, "path": path, "where": where, "text": text, "home": home,
+            "systems": human.get("system") or (set(systems) | also) - {""}, "touches": human.get("touches", set()),
             "jobs": human.get("job") or {j for j, rx in JOB_RX.items() if rx.search(full)},
-            "human": bool(human.keys() - {"from"}), "from": sorted(human.get("from", ())),
+            "human": bool(human.keys() - {"from", "type"}), "from": sorted(human.get("from", ())),
             "mark": mark, "fixes": fixes or [], "exact": {x.lower() for x in EXACT.findall(full)}}
 
 
@@ -237,6 +291,8 @@ def _source(path: Path, names: re.Pattern | None = None) -> tuple[list[dict], Wo
 
 
 class Passages:
+    forms = None                            # acronyms (short_forms.py), only with multi-vector and KB_SHORT_FORMS
+
     def __init__(self, docs: list[dict], sources: bool = True):
         self.names = {b["system"] for b in notes.briefings()}
         names = _names_rx(self.names)
@@ -244,26 +300,10 @@ class Passages:
         for d in docs:
             if d["path"].startswith("TEAM") or d["system"] == "" and not d["path"].startswith("core/"):
                 continue
-            filetags = _tags(str(d["meta"].get("tags", "")))
             st, _, more = str(d["meta"].get("status", "")).partition(";")
             filemark = {"status": st.strip().lower(), **_fields(more)} if st.strip().lower() in ("older", "uncertain") else None
             days = notes.line_dates(d["path"])
-            trail: list[str] = []
-            for sec in re.split(r"(?m)^(?=#{1,4} )", d["body"]):
-                if not sec.strip():
-                    continue
-                first, _, rest = sec.partition("\n")
-                if first.startswith("#"):
-                    level = len(first) - len(first.lstrip("#"))
-                    trail = trail[:max(level - 2, 0)] + ([first.lstrip("# ").strip()] if level > 1 else [])
-                else:
-                    rest = sec
-                if re.match(r"(notes )?index\b|sources\b|related notes", trail[-1] if trail else "", re.I):
-                    continue                  # a list of files is not knowledge
-                own = TAGLINE.search(rest)
-                human = {**filetags, **(_tags(own[1]) if own else {})}
-                where = " > ".join([d["title"], *trail])
-                body = TAGLINE.sub("", rest).strip()
+            for where, body, human in sections(d["title"], d["meta"], d["body"]):
                 fixes = [(k.strip().lower(), _fields(m[2] or "")) for m in CORRECTS.finditer(body) for k in m[1].split(",")]
                 for text, mark in [(t, k or filemark) for run, k in _marked(CORRECTS.sub("", body)) for t in _cut(run.strip())]:
                     self.items.append(_piece(NOTES, d["path"], where, text, _day(days, text), d["system"], {d["system"]}, names, human, mark, fixes))
@@ -279,6 +319,11 @@ class Passages:
         self.vec = None                     # words answer at once; add_vectors() follows
         self.many = None                    # the same for multi.py
         self.source = np.array([p["source"] for p in self.items])
+        self.categories = categories.load() if ONE and BUCKETS_BY == "fits" else None
+        self.unread = self.categories.put(self.items) if self.categories else []
+        types = records.types()             # not kept in the index: a corrected type counts at the next load
+        for p in self.items:
+            p["type"] = p["type"] or types.get(p["path"]) or types.get(p["source"]) or p["source"]
         self.by_exact: dict[str, list[int]] = defaultdict(list)
         for i, p in enumerate(self.items):
             for x in p["exact"]:
@@ -310,6 +355,24 @@ class Passages:
         at = (self.items[i]["mark"] or {}).get("at") or []
         return max(at, key=lambda j: (sum(float(s[j]) / (float(s.max()) or 1) for s in scores), -j)) if at else None
 
+    def untagged(self, path: str, old: str, new: str, own: set) -> list[str]:
+        """What is wrong with the tags of the sections an edit adds or changes; none without a category list. Sections left alone
+        are not asked about: they keep what was read of them. A changed text is a new passage, the old reading is gone."""
+        def cut(text: str) -> list:
+            meta, body = notes._header(text)
+            return list(sections(str(meta.get("title") or path), meta, body))
+        before, out, known = cut(old), [], self.names | own
+        for where, body, tags in cut(new) if self.categories else ():
+            if not COMMENT.sub("", body).strip() or (where, body, tags) in before:
+                continue
+            kind = tags.get("type", set())
+            if len(kind) != 1 or not kind <= set(self.categories.names):
+                out.append(f"{path}, \"{where}\": " + (f"type={','.join(sorted(kind))} is not one category of the list" if kind else "no type"))
+            for tag, may in (("system", known), ("touches", known), ("job", set(JOBS))):
+                if odd := tags.get(tag, set()) - may:
+                    out.append(f"{path}, \"{where}\": {tag}={','.join(sorted(odd))} is not known; use one of {', '.join(sorted(may))}, or leave {tag} out")
+        return out
+
     def left_behind(self, path: str, title: str, old: str, new: str, skip: set, most: int = 8) -> list[dict]:
         """Pieces of other files that may still say what an edit takes out. Searched with the sentences the edit
         removes, which finds twice as many as the new text does; a new file has only its own text to go by."""
@@ -333,7 +396,12 @@ class Passages:
         if model := embed.load():
             model.refill()
             self.vec = model.passages(self.texts()) if self.items else None
+            if self.categories:
+                self.categories.near(self.items, self.unread, self.vec)
         if ONE and MULTI and self.items and (model := multi.load()):
+            if short_forms.ON:
+                self.forms = short_forms.ShortForms(self.items)
+                print(f"short forms: {len(self.forms.of)} names", flush=True)
             try:
                 self.many = model.passages(self.texts(), self.source)
             except OSError as e:                # the files can't be written (another process holds them, a full disk): one vector per passage
@@ -388,13 +456,13 @@ class Passages:
         return [w for w in dict.fromkeys(lookup.words(text)) if not any(part.get(w) for _, part in self.parts)]
 
     def find(self, situation: str, systems: list[str] = (), job: str = "", have: set = frozenset(),
-             budget: int = ROOM, per_file: int = PER_FILE, sizes: dict | None = None) -> dict:
+             budget: int = ROOM, per_file: int = PER_FILE, sizes: dict | None = None, count: int = 0) -> dict:
         """{"exact": [...], "<category>": [...], ...}: whole passages, best first; the categories in the order of their best match.
 
         sizes: weights that split the room between the categories. One not named counts 1; 0 leaves it out. No category
         has a weight of its own here: the caller says what it needs."""
         if ONE:
-            return self.find_one(situation, systems, job, have, budget, per_file, sizes)
+            return self.find_one(situation, systems, job, have, budget, per_file, sizes, count)
         scores = self.scores(situation)
         want = {s.lower() for s in systems if s}
         mine = np.array([not p["systems"] or bool(want & p["systems"]) for p in self.items], bool) if want else None
@@ -467,49 +535,112 @@ class Passages:
         return {k: v for k, v in out.items() if v or k == "exact"}
 
     def find_one(self, situation: str, systems=(), job: str = "", have=frozenset(), budget: int = ROOM,
-                 per_file: int = PER_FILE, sizes: dict | None = None) -> dict:
+                 per_file: int = PER_FILE, sizes: dict | None = None, count: int = 0) -> dict:
         """One ranking for all: (1 - RATIO) x words + RATIO x meaning, each search on a 0 to 1 scale of its own, so that
         neither counts more only because its numbers are larger. The session's sizes and systems raise what they name by up
-        to BOOST. Each bucket first takes BUCKET_MIN of its best passages, then the best of all fill the rest."""
+        to BOOST. Each bucket first takes BUCKET_MIN of its best passages, then the best of all fill the rest.
+        With count, room is counted in passages: count in all, BUCKET_CHUNKS per bucket, and CAP characters as the safety net."""
+        def scale(s, low: float):
+            return np.clip((s - low) / max(float(s.max()) - low, 1e-9), 0, 1)
         if self.many is not None:
-            scores = [self._bm25(lookup.words(situation)), multi.load().scores(situation, self.many)]
+            meaning = multi.load().scores(situation, self.many)
+            if self.forms and (short := self.forms.shorten(situation)) != situation:     # also with the acronyms in place of the names
+                other = multi.load().scores(short, self.many)
+                meaning = np.maximum(*(scale(s, float(np.median(s))) for s in (meaning, other)))
+            scores = [self._bm25(lookup.words(situation)), meaning]
         else:
             scores = self.scores(situation)
         ratio = RATIO if self.many is not None else min(RATIO, 0.5)
-        buckets = round(BUCKETS * min(1, budget / SIZE))
-
-        def scale(s, low: float):
-            return np.clip((s - low) / max(float(s.max()) - low, 1e-9), 0, 1)
+        part = min(1, count / CHUNKS if count and CHUNKS else 1 if count else budget / SIZE)      # a smaller answer has fewer buckets
+        buckets = round(BUCKETS * part)
+        least, enough = (BUCKET_CHUNKS, 1) if count else (BUCKET_MIN, 150)       # a bucket's room; less than enough is no room
         both = scale(scores[0], 0.0)
         if len(scores) > 1:
             both = (1 - ratio) * both + ratio * scale(scores[1], float(np.median(scores[1])))
         if self.trust is not None:
             both = both * self.trust
         want = {s.lower() for s in systems if s} & self.names
-        if BOOST:
+        near = None
+        if BOOST or BUCKET_BOOST:
             most = max([(sizes or {}).get(c, 1) for c in set(self.source.tolist())] + [1e-9])
             near = np.array([(sizes or {}).get(c, 1) / most for c in self.source.tolist()])
+            if SIZES_BY == "type":
+                kind = [(sizes or {}).get(KIND_OF.get(p["type"], "gdocs"), 1) / most for p in self.items]
+                near = np.maximum(near, kind)
             if want:
-                near = (near + np.array([bool(want & p["systems"]) for p in self.items])) / 2
+                near = (near + np.array([1 if want & p["systems"] else TOUCHES * bool(want & p.get("touches", NONE)) for p in self.items])) / 2
             both = both * (1 + BOOST * near)
         if job:
-            both = both * np.where([job in p["jobs"] for p in self.items], 1.25, 1)
+            both = both * np.where([job in p["jobs"] for p in self.items], 1 + JOB_BOOST, 1)
         none = {c for c, w in (sizes or {}).items() if w == 0}          # left out, also from the buckets; exact mentions stay
         ranked = np.where(np.isin(self.source, list(none)), 0, both) if none else both
-        top = [i for i in np.argsort(-ranked, kind="stable")[:3000].tolist() if ranked[i] > 0]
-        tags = {i: {self.items[i]["source"], *(self.items[i]["systems"] & self.names)} for i in top}
-        used, files, got, left = set(), Counter(), {}, budget
+        top = [i for i in np.argsort(-ranked, kind="stable")[:CONSIDERED].tolist() if ranked[i] > 0]
+        systems_of = {i: self.items[i]["systems"] & self.names for i in top}
+        asked_for = want
+        if BUCKETS_BY == "type/asked" and not want:             # no system named: those most common among the best passages
+            guess = Counter()
+            for n, i in enumerate(top[:20]):
+                for t in systems_of[i]:
+                    guess[t] += 1 / (10 + n)
+            asked_for = {t for t, _ in guess.most_common(2)}
+
+        def labels(i: int) -> set:
+            p = self.items[i]
+            if BUCKETS_BY == "type/system":
+                return {f"{p['type']}/{s}" for s in systems_of[i] or [""]}
+            if BUCKETS_BY == "type/asked":        # what is about the systems asked for has buckets of its own
+                return {p["type"] + ("/asked" if asked_for & (systems_of[i] | (p.get("touches", NONE) if TOUCHES else NONE)) else "")}
+            if BUCKETS_BY == "fits":              # the buckets it fits, the best first
+                return set(list(p.get("fits", [p["type"]]))[:len(FITS)])          # fits: names, or {name: 3, 2 or 1}; empty: no bucket
+            if BUCKETS_BY == "types":             # a passage may be of a second type; it counts once
+                return {p["type"], p.get("also") or p["type"]}
+            if BUCKETS_BY == "type+system":
+                return {p["type"], *systems_of[i]}
+            return {p["type"]} if BUCKETS_BY == "type" else {p["source"], *systems_of[i]}
+        tags = {i: labels(i) for i in top}
+
+        def fit_of(i: int, t: str) -> float:
+            """What a passage counts in this bucket: most in its main one."""
+            fits = self.items[i].get("fits") if BUCKETS_BY == "fits" else None
+            if not fits or t not in list(fits)[:len(FITS)]:
+                return 1
+            return FITS[list(fits).index(t)] * (GRADES[3 - fits[t]] if isinstance(fits, dict) else 1)
+        used, files, got, left, cap = set(), Counter(), {}, count or budget, CAP
+        once = "" if REPEATS in ("on", "") else REPEATS if REPEATS in ("once", "dates") else float(REPEATS)
+
+        def words_of(p: dict) -> tuple:
+            """The words that make two texts copies of each other, and as a set where a share of them is enough."""
+            words = re.findall(r"\w+", p["text"].lower())
+            bare = [w for w in words if not any(c.isdigit() for c in w) and not DAY.match(w)] if once != "once" else words
+            bare = bare if len(bare) >= 12 else words                 # a short text without its numbers says too little
+            return " ".join(bare), frozenset(bare) if isinstance(once, float) and len(bare) >= 12 else None
+
+        def copied(same: tuple) -> bool:
+            return any(same[0] == s[0] or same[1] and s[1] and len(same[1] & s[1]) >= once * len(same[1] | s[1]) for s in seen)
+        seen = [words_of(self.items[i]) for i in top if self.items[i]["id"] in have] if once else []
+
+        def cost(p: dict) -> int:
+            return 1 if count else len(p["text"]) + len(p["where"])
 
         def take(i: int, room: int, key: str = "") -> int:
-            """Take a passage if it fits; return the characters used. The current text first, at an old one's place."""
-            nonlocal left
+            """Take a passage if it fits; return the room used. The current text first, at an old one's place."""
+            nonlocal left, cap
             p, spent = self.items[i], 0
             now = self.current(i, scores) if p["mark"] else None
             if now is not None and self.items[now]["id"] not in used:
                 spent = take(now, room, key)
-            size = len(p["text"]) + len(p["where"])
+            size = cost(p)
             if p["id"] in have or p["id"] in used or files[p["path"]] >= per_file or size > min(room - spent, left):
                 return spent
+            if once:
+                if copied(same := words_of(p)):
+                    return spent
+                seen.append(same)
+            if count:
+                cap -= len(p["text"]) + len(p["where"])
+                if cap < 0:                       # the safety net: stop here, rather than look for shorter ones further down
+                    left = 0
+                    return spent
             used.add(p["id"])
             files[p["path"]] += 1
             left -= size
@@ -517,7 +648,7 @@ class Passages:
             return spent + size
 
         asked = {x.lower() for x in EXACT.findall(situation)}
-        room = budget // 5
+        room = int(left * EXACT_SHARE)
         for i in sorted({i for x in asked for i in self.by_exact.get(x, ())}, key=lambda i: (
                 self.items[i]["path"].rpartition("/")[2].lower().removesuffix(".md") not in asked, -both[i], i)):
             room -= take(i, room, "exact")
@@ -525,18 +656,45 @@ class Passages:
             common = Counter()
             for n, i in enumerate(top[:60]):
                 for t in tags[i]:
-                    common[t] += 1 / (10 + n)
-            names = sorted(set(self.source.tolist()) - none, key=lambda c: (-common[c], c)) if BUCKETS_BY == "source" else \
-                [t for t, _ in common.most_common()]
-            for t in names[:buckets]:
-                room = BUCKET_MIN
-                for i in [i for i in top if t in tags[i]][:150]:
-                    if room < 150:
+                    common[t] += fit_of(i, t) * (1 + BUCKET_BOOST * float(near[i]) if BUCKET_BOOST else 1) / (10 + n)
+            if BUCKETS_BY == "tags":
+                names = [t for t, _ in common.most_common()]
+            else:                                 # also those with nothing among the best 60: they are the ones that get drowned out
+                every = set(self.source.tolist()) - none if BUCKETS_BY == "source" else {t for i in top for t in tags[i]}
+                names = sorted(every, key=lambda c: (-common[c], c))
+
+            def fill(t: str, of: dict, times: float = 1) -> None:
+                room, mine = least * times, [i for i in top if t in of[i]][:150]
+                if BUCKET_NAMED and want or BUCKETS_BY == "fits":
+                    mine.sort(key=lambda i: -ranked[i] * fit_of(i, t) * (1 + BUCKET_NAMED * bool(want & systems_of[i])))
+                if not mine or ranked[mine[0]] < BUCKET_GOOD * ranked[top[0]]:
+                    return
+                for n, i in enumerate(mine):
+                    if room < enough:
                         break
                     if self.items[i]["id"] not in used:
-                        room -= take(i, room)
+                        room -= take(i, left if BUCKET_BEST and n == 0 else room)
+                    elif BUCKET_SHARED:
+                        room -= cost(self.items[i])
+            total = sum(common[t] for t in names[:buckets])
+            for n, t in enumerate(names[:buckets]):
+                if BUCKET_POOL and total:
+                    fill(t, tags, max(1, round(BUCKET_POOL * (count or budget) * common[t] / total / least)))
+                    continue
+                times = BUCKET_SHAPE[n] if n < len(BUCKET_SHAPE) else 1
+                fill(t, tags, max(1, round(times * part)) if times > 1 else times)
+            if SYSTEM_BUCKETS:
+                common = Counter()
+                for n, i in enumerate(top[:60]):
+                    for t in systems_of[i]:
+                        common[t] += 1 / (10 + n)
+                more = round(SYSTEM_BUCKETS * part)
+                for t, _ in common.most_common():
+                    if more and not any(t in p["systems"] for v in got.values() for _, p in v):
+                        fill(t, systems_of)
+                        more -= 1
         for i in top:
-            if left < 150:
+            if left < enough:
                 break
             take(i, left)
         out = {"exact": [p for _, p in got.pop("exact", [])]}
@@ -552,8 +710,9 @@ def other(p: dict, systems) -> bool:
 
 
 def fit(found: dict, size, systems=()) -> None:
-    """Drop the weakest passages until size() is within LIMIT: from the category that holds the most, another system's first."""
-    while size() > LIMIT:
+    """Drop the weakest passages until size() is within the limit: from the category that holds the most, another system's first."""
+    limit = max(LIMIT, CAP + 3000) if ONE and CHUNKS else LIMIT
+    while size() > limit:
         chars = {k: sum(len(p["text"]) + len(p["where"]) for p in v) for k, v in found.items() if k != "exact" and len(v) > 1}
         if not chars:
             break

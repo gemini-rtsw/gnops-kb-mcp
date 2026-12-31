@@ -104,6 +104,11 @@ def room(step: int = 0, full: int = passages.ROOM) -> int:
     return full if not FOLLOW else MORE if step > 0 else FIRST
 
 
+def chunks(step: int = 0) -> int:
+    """The passages a search returns, if they are counted (KB_CHUNKS); 0: room() counts, in characters."""
+    return 0 if not (passages.ONE and passages.CHUNKS) else passages.MORE_CHUNKS if FOLLOW and step > 0 else passages.CHUNKS
+
+
 def again(step: int, ids) -> str:
     """The end of a search answer: the follow-up to make now, or that the follow-ups are done. The same for every category."""
     if not FOLLOW:
@@ -200,7 +205,7 @@ def start_task(ix: lookup.Index, ps: passages.Passages, task: str, kind: str = "
     job = job_of(task, kind)
     whole = min(passages.ROOM, max(8000, LIMIT - len(text) - 2500))      # follow-ups off: what the answer still has room for
     who = [main, *close] if matched else []
-    found_p = ps.find(task, who, job, budget=room(0, whole), sizes=sizes)
+    found_p = ps.find(task, who, job, budget=room(0, whole), sizes=sizes, count=chunks(0))
     names = [d["path"] for d in ix.docs if matched and d["system"] == main and d["path"] not in used]
 
     def rest() -> str:

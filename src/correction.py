@@ -38,10 +38,15 @@ def in_note(text: str, path: str, wrong: str, right: str, why: str) -> str | Non
             for a, b in zip(first, first[1:] + [len(lines)]):
                 if want in " ".join(" ".join(lines[a:b]).split()).lower():
                     lo, hi = a, b
+        lead = 0                                 # a heading and its tag line stay on top, also without an empty line under them
+        while lead < len(lines) - 1 and (lines[lead].startswith("#") or passages.TAGLINE.match(lines[lead])):
+            lead += 1
+        lo = max(lo, lead) if hi is None or hi > lead else lo
         old = "\n".join(lines[lo:hi])
         before, after = "\n".join(lines[:lo]), "\n".join(lines[hi:]) if hi is not None else ""
         if old.lstrip().startswith("|"):         # a row can't carry a mark: the table stays whole, the correction goes above it
-            new = f"Correction ({day}): {right.strip()} The row with \"{_one(wrong)[:120]}\" is out of date: {_one(why)}\n\n{para}"
+            new = f"Correction ({day}): {right.strip()} The row with \"{_one(wrong)[:120]}\" is out of date: {_one(why)}\n\n" + "\n".join(lines[lead:])
+            new = "\n".join(lines[:lead]) + "\n\n" * bool(lead) + new
         else:
             bullet = re.match(r"\s*(?:[-*]|\d+\.) ", old)
             now = right.strip() if not bullet or re.match(r"\s*(?:[-*]|\d+\.) ", right) else bullet[0] + right.strip()
@@ -57,6 +62,26 @@ def page(text: str | None, system: str, key: str, title: str, wrong: str, right:
                     f"manuals and logs about {system}, and what holds instead\n---\n\n# Corrections of tickets and documents ({system})\n")
     return (text.rstrip("\n") + f"\n\n## {_one(title)}\n<!-- corrects: {key}; text={_one(wrong)}; why={_one(why)} -->\n"
             f"{right.strip()}\n\n{key} says otherwise ({time.strftime('%Y-%m-%d')}): {_one(why)}\n")
+
+
+def tagged(text: str, p: dict, kind: str, ps: "passages.Passages", given: bool) -> str:
+    """The corrected section with its category, so that the new text needs no guess. A section whose other passages are of another
+    kind stays as it is, unless the session chose the category: the tag would count for all of them."""
+    if not kind:
+        return text
+    note = p["source"] == passages.NOTES
+    if note and not given and {next(iter(q["fits"]), "") for q in ps.items if (q["path"], q["where"]) == (p["path"], p["where"])} != {kind}:
+        return text
+    name = p["where"].split(" > ")[-1] if note else _one(p["where"])
+    heads = list(re.finditer(rf"(?m)^##+ {re.escape(name)}[ \t]*\n", text))
+    if not heads or note and len(heads) > 1:
+        return text
+    at = heads[-1].end()                                # on the page of corrections the newest is the last
+    rest = text[at:]
+    end = re.search(r"(?m)^#{1,4} ", rest)
+    if passages.TAGLINE.search(rest[:end.start() if end else None]):
+        return text                                     # has its tags already
+    return f"{text[:at]}<!-- tags: type={kind} -->\n{rest}"
 
 
 def piece(ps: "passages.Passages", pid: str) -> dict | None:

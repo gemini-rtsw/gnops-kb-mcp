@@ -51,10 +51,16 @@ chmod 700 "$DIR"
 chmod 777 "$DIR/data"     # the container runs as nobody and keeps the notes checkout here
 token=""
 [ -f "$ENV_FILE" ] && token="$(sed -n 's/^GITHUB_TOKEN=//p' "$ENV_FILE")"
-mode="${CORE_MODE:-}"        # full (default) or small, see README; kept across re-runs
+mode="${CORE_MODE:-}"        # small for a new install, else as it is in the file; see README
 [ -z "$mode" ] && [ -f "$ENV_FILE" ] && mode="$(sed -n 's/^CORE_MODE=//p' "$ENV_FILE")"
-mode="${mode:-full}"
 keep=""                      # the search settings (KB_...) someone added to the file stay
+if [ ! -f "$ENV_FILE" ] && [ "${mode:-small}" = small ]; then
+    mode=small               # a new install starts with the search by category; its tested settings are in the image
+    keep="$(docker run --rm ${PLATFORM[@]+"${PLATFORM[@]}"} "$IMAGE" cat settings-category.env | grep -E '^KB_[A-Z_]+=')" ||
+        die "$IMAGE has no settings-category.env: it is older than this installer. Pull a newer one, or set CORE_MODE=full."
+    say "New install: the search by category. It loads about 5 GB from GitHub once and keeps it in $DIR/data"
+fi
+mode="${mode:-full}"
 [ -f "$ENV_FILE" ] && keep="$(grep -E '^KB_[A-Z_]+=' "$ENV_FILE" || true)"
 [ -n "${GITHUB_TOKEN:-}" ] && token="$GITHUB_TOKEN"
 if [ -z "$token" ]; then
@@ -142,6 +148,7 @@ fi
 cat <<EOF
 
 Done. Start a new Claude Code session to use gnops-kb.
+  Ready?     curl -s localhost:$PORT/health   shows "search":"ready" when everything is loaded; until then answers say what is missing
   Logs:      docker logs $NAME
   Upgrade:   re-run the install line
   Remove:    docker rm -f $NAME; rm -rf $DIR; claude mcp remove gnops-kb -s user

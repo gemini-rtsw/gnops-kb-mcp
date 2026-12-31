@@ -20,6 +20,8 @@ import notes
 TAG = os.environ.get("KB_RELEASE", "kb-data")          # empty: don't look for one
 API = os.environ.get("GITHUB_API", "https://api.github.com")
 DIR = notes.DATA / "release"
+# What fetch() takes; the multi-vector files are shelf.py's
+OURS = re.compile(r"[\w-]+\.(npz|jsonl\.gz)|(about|types)\.json|categories-[\w-]+\.toml|tags-[\w-]+\.tsv\.gz")
 
 
 def url() -> str:
@@ -69,7 +71,7 @@ def fetch() -> bool:
             if r.status_code == 404:
                 return False
             r.raise_for_status()
-            files = [a for a in r.json()["assets"] if re.fullmatch(r"[\w-]+\.(npz|jsonl\.gz)|about\.json", a["name"])]
+            files = [a for a in r.json()["assets"] if OURS.fullmatch(a["name"])]
             DIR.mkdir(parents=True, exist_ok=True)
             state = DIR / "state.json"
             have = json.loads(state.read_text()) if state.exists() else {}
@@ -79,7 +81,7 @@ def fetch() -> bool:
                 have[a["name"]] = a["id"]
                 state.write_text(json.dumps(have))
                 print(f"release: got {a['name']}, {a['size'] >> 20} MB", flush=True)
-            gone = {p.name for p in DIR.glob("*") if p.name.endswith((".npz", ".jsonl.gz")) or p.name == "about.json"} - {a["name"] for a in files}
+            gone = {p.name for p in DIR.glob("*") if OURS.fullmatch(p.name)} - {a["name"] for a in files}
             for name in gone:                            # taken out of the release: taken out here
                 (DIR / name).unlink()
             return bool(new or gone)

@@ -43,9 +43,9 @@ Overrides: the comments at the top of install.sh.
 | prompt `distill` | `/mcp__gnops-kb__distill` distills the current session and submits it |
 | prompt `distill_all` | `/mcp__gnops-kb__distill_all` distills your past local sessions |
 
-### The small core (`CORE_MODE=small`, off by default)
+### The small core (`CORE_MODE=small`: what `install.sh` sets up; off by default with the RPM)
 
-By default every session reads the whole core first, about 45k tokens. With
+With `full` every session reads the whole core first, about 45k tokens. With
 `CORE_MODE=small` it reads a short one, `CORE.md` in the notes repo plus one
 line per system, and asks for the rest:
 
@@ -74,7 +74,17 @@ line per system, and asks for the rest:
   together with the notes but listed apart, with source and date. All of them share one
   fixed room, so more data never makes an answer longer. `"cut": true` marks a record that is
   one ready-made piece of a document (cut by a model, say); others are cut at headings and
-  paragraphs. `about.json` beside the files tells sessions what each source holds.
+  paragraphs. A file put by hand and called `<name>.local.jsonl` is added to the release's `<name>`: for documents
+  that must not leave the machine. `about.json` beside the files tells sessions what each source holds.
+- **Categories** (`src/categories.py`, `KB_BUCKETS_BY=category`): buckets by what a passage is about instead of where
+  it came from. A site's team keeps its own list, a text file: each category with its name, what belongs in it and what does not,
+  and which sources are all of one category. A second file holds what a model read, passage by passage; it is made beside
+  the server, which itself uses no model for it. Both come with the notes repo's release. A passage nobody has read
+  yet, such as a new note, takes the main category of the nine read passages closest to it in meaning; the tag of a
+  note goes before all of it. **The session that saves chooses it**, section by section, because it knows the whole job:
+  `<!-- tags: type=<category>; system=ted; touches=ag; job=reboot -->`. `submit_notes` refuses a new or changed section without a
+  category and answers with the list; `get_note("DISTILL.md")` ends with it; `save_correction` gives the corrected section the
+  category its passage had, or the one the session names. `/health` says how many passages got theirs which way.
 - **History:** text that is no longer true stays, marked `<!-- status: older; now=...; why=... -->`
   (or `uncertain`); a ticket or document is marked from the note that corrects it,
   `<!-- corrects: KEY; text=...; why=... -->`. Search shows the current text first and labels the
@@ -133,15 +143,27 @@ line per system, and asks for the rest:
   | `KB_MORE` | 5500 | characters of passages in each follow-up |
   | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
   | `KB_ONE_RANKING` | `off` | one ranking with a minimum per bucket |
-  | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is, how many, characters guaranteed to each |
+  | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is (`source`, `category`, `type` from `types.json`, `tags`, `off`), how many, characters guaranteed to each |
+  | all of the search by category | `src/settings-category.env` | the tested values together; what a new install starts with |
+  | `KB_CATEGORIES` | `gn` | with `category`: which list, `categories-<name>.toml` and `tags-<name>.tsv.gz` |
+  | `KB_CHUNKS`, `KB_MORE_CHUNKS`, `KB_BUCKET_CHUNKS` | 0, 8, 1 | count passages instead of characters: in a first search (0: by characters), in a follow-up, for each bucket; every passage whole |
+  | `KB_BUCKET_SHAPE` | empty | graded buckets: `4,3,2` gives the best-matching bucket 4 times its number, the next 3, then 2, the others one |
+  | `KB_REPEATS` | on | `once`, `dates` or a share of the words: a text copied from page to page is shown once |
+  | `KB_BUCKET_POOL`, `KB_BUCKET_BOOST`, `KB_BUCKET_FITS`, `KB_TOUCHES` | 0, 0, 1, 0 | sizes by match, larger buckets for what is asked, several buckets for a passage, systems only touched; see the config file |
+  | `KB_CAP` | 45000 | with `KB_CHUNKS`: characters where a search stops, a safety net only |
+  | `KB_BUCKET_BEST`, `KB_BUCKET_GOOD`, `KB_BUCKET_NAMED`, `KB_BUCKET_SHARED` | off, 0, 0, off | how a bucket is filled; see the config file |
+  | `KB_SIZES_BY` | `source` | `type`: a session's sizes also raise the kind of text they stand for |
+  | `KB_PER_FILE`, `KB_EXACT_SHARE`, `KB_JOB_BOOST`, `KB_CONSIDERED` | 6, 0.2, 0.25, 3000 | limits that seldom need a change; see the config file |
+  | `KB_SYSTEM_BUCKETS` | 0 | beside them: one more for each of the best systems that the answer does not show yet |
   | `KB_BOOST`, `KB_RATIO` | 0.1, 0.9 | how much the session's sizes and systems count; words (0) or meaning (1) |
   | `KB_MULTI` | `on` | with one ranking: search by meaning with multi-vector |
+  | `KB_SHORT_FORMS` | `off` | with multi-vector: a question is also searched with the acronyms the documents define (`src/short_forms.py`) |
   | `KB_LIMIT` | 24000 | characters of one whole answer, warnings included |
   | `KB_PAD` | `on` | the scratch pad; `off` removes its tools, fields and texts |
   | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
   | `KB_ASK` | `on` | sessions ask "Can I save the correction?"; `off` also removes `save_correction` |
 
-  `install.sh` keeps the `KB_` lines of the settings file when it is run again.
+  `install.sh` gives a new install the small core and the search by category; one that is already there keeps its settings.
 - **Ready-made data** (`src/release.py`): the notes repo has a release, `kb-data`, with
   the vectors and the other sources. The server gets it at the first start and looks
   for newer files at every refresh, with the token that clones the notes. The notes
@@ -223,6 +245,8 @@ python test_release.py                                     # the release downloa
 python test_vectors.py                                     # vectors of another model are refused
 python test_shelf.py                                       # the multi-vector files in the release, no network, no model
 python test_multi.py                                       # multi-vector and the one ranking, no model
+python test_categories.py                                  # the list, the tags, and text nobody has read
+python test_short_forms.py                                 # acronyms from the documents
 python test_correction.py; python test_confidence.py      # what a correction does to a note; reports follow the words
 python test_start.py                                       # an answer given while sources still load says so
 python test_client.py http://localhost:8002/mcp            # --submit: also a real test proposal (test servers only)
