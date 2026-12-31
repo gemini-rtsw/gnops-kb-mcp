@@ -31,7 +31,12 @@ ADD --chmod=644 --checksum=sha256:de45baeaa7a48cda647fcf71582e2a0920dca303654034
 ADD --chmod=644 --checksum=sha256:d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66 \
     https://huggingface.co/answerdotai/answerai-colbert-small-v1/resolve/934fa8bb4ce2284f4c2baa232d81aca4d076fa5e/tokenizer.json colbert/tokenizer.json
 
+# Some builders give the folders that ADD makes the files' mode, 644, and then nobody but root can open them.
+RUN chmod 755 embedder colbert
+
 # The unit runs the container --read-only; only /data and /tmp are writable.
 USER nobody
+# The build fails if the server could not read its models: it would start all the same and search by words only.
+RUN cat embedder/* colbert/* > /dev/null
 EXPOSE 8002
 CMD ["python", "server.py", "--http"]
