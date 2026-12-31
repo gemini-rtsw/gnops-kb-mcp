@@ -66,7 +66,8 @@ release.url = lambda: "http://localhost:1/none"
 assert server.index_only() == 1, "the release can't be read"
 release.STRICT = False
 assert release.fetch() is False, "a running server goes on with what it has"
-for text, code in (("git clone failed: fatal: Authentication failed for x", 3), ("git clone failed: remote: Repository not found.", 3),
+for text, code in (("git clone failed: Cloning into '/data/notes.tmp'...\nfatal: could not read Username for 'https://github.com': No such device or address", 3),
+                   ("git clone failed: fatal: Authentication failed for x", 3), ("git clone failed: remote: Repository not found.", 3),
                    ("git clone failed: Could not resolve host: github.com", 1), ("git clone failed: Remote branch x not found in upstream origin", 1)):
     def init(text=text):
         raise RuntimeError(text)

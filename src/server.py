@@ -210,7 +210,7 @@ def index_only() -> int:
     except Exception as e:      # noqa: BLE001
         print(f"NOT COMPLETE: {type(e).__name__}: {e}", flush=True)
         code = getattr(getattr(e, "response", None), "status_code", 0)
-        return 3 if code in (401, 403) or re.search(r"Authentication failed|error: 40[13]|[Rr]epository\b.{0,200}not (found|granted)", str(e)) else 1
+        return 3 if code in (401, 403) or re.search(r"could not read (Username|Password)|Authentication failed|error: 40[13]|[Rr]epository\b.{0,200}not (found|granted)", str(e)) else 1
     print(f"Complete: {len(ps.items)} passages, {len(records.names())} other sources", flush=True)
     return 0
 
