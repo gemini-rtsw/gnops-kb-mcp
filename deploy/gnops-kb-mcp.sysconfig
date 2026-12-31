@@ -36,9 +36,8 @@ KB_MATCH=on
 # size, or nothing is left for the best hits. off: the search as it was, with a fixed room per category.
 KB_ONE_RANKING=off
 #
-# TO SWITCH THE CATEGORY SEARCH ON, give these their tested values (scored 2026-12-30; an answer is about 25,000 characters):
-#   KB_ONE_RANKING=on  KB_FIRST=16000  KB_LIMIT=24000  KB_CHUNKS=30  KB_BUCKETS=9  KB_BUCKETS_BY=category
-#   KB_BUCKET_SHAPE=4,4,3,3,2,2  KB_BOOST=0.5  KB_REPEATS=dates          and the rest as it stands here.
+# TO SWITCH THE SEARCH BY CATEGORY ON: CORE_MODE=small, and the values in src/settings-category.env (in the image: /app). A new
+# install with install.sh starts that way; this file keeps the old search until someone changes it.
 #
 # 1. Return size: KB_FIRST above, in characters. Up: more right answers, but more for Claude to read, and each step up
 #    adds less. Down: cheaper, and answers get cut off. Tested with 16000. The whole answer, warnings included, may

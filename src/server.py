@@ -432,6 +432,7 @@ async def save_correction(ctx: Context, passage: str = Field(description="id of 
                           their_yes: str = Field(description="the person's own words saying yes to your question \"Can I save the correction?\". "
                                                  "Not the correction itself, and not an ok to something else. No such words: don't call this tool, ask"),
                           author: str = Field(description="name of the person whose session this is; empty if you don't know it"),
+                          category: str = Field("", description="the category the corrected fact belongs in, if it is another one than the passage has"),
                           core_key: str = KEY) -> dict:
     """Save one correction of something the KB says, after the person's yes. Never on your own: a person decides what goes in.
 
@@ -456,6 +457,10 @@ async def save_correction(ctx: Context, passage: str = Field(description="id of 
         if not confidence.holding(wrong, [p["text"]]):
             raise ToolError("not saved: these words are not in that passage; copy them exactly")
         text = correction.page(notes.read(path), system, key, p["where"], wrong, right, why)
+    if c := _passages.categories:                       # a corrected fact stays the kind of text it was, unless the session says otherwise
+        if (kind := category.strip().lower()) and kind not in c.names:
+            raise ToolError(f"not saved: {category!r} is not a category. They are:\n{c.guide()}")
+        text = correction.tagged(text, p, kind or next(iter(p["fits"]), ""), _passages, given=bool(kind))
     items = [{"path": path, "content": text, "base": ""}]
     bare = p["source"] == passages.NOTES and not (notes.read(path) or "").startswith("---\n")     # an old note without a header: not this person's job
     if errs := [e for e in notes.check(items) if not (bare and "start with a header block" in e)]:
@@ -511,7 +516,7 @@ def get_note(ctx: Context, path: str, core_key: str = KEY) -> str:
     text = notes.read(path)
     if text is None:
         raise ToolError(f"no such note: {path}")
-    return text + notes.stamp(path)
+    return text + (_guide() if path.startswith("DISTILL") else "") + notes.stamp(path)
 
 
 class Change(BaseModel):
@@ -541,6 +546,32 @@ def _others(items: list[dict], checked: dict[str, str]) -> list[str]:
     return left and ["These pieces of other files may still say what you changed. Read each one. If it no longer holds, keep it and mark it "
                      "older (or uncertain) in this proposal; otherwise call again with checked={id: 'both true' or 'unrelated'}."] + [
         f"[{p['id']}] {p['path']} ({p['date'] or 'no date'}): {' '.join(p['text'].split())[:300]}" for p in left[:20]]
+
+
+TAGS = """Tags: a search gives each category its share of an answer, so every section needs the right one. You know the whole job, a later
+reader of one section does not: choose the tags yourself, for each section you add or change. Right under its heading, or for the whole file
+as "tags: ..." in its header (a section's own line goes before it):
+<!-- tags: type=recovery; system=ted; touches=ag; job=reboot -->
+type: required, ONE category, what somebody would look for when this section should come up. system: what it is about; left out, it is the
+note's folder and every system the text names. touches: systems it only has an effect on or mentions. job: """ + ", ".join(passages.JOBS) + """.
+Leave system, touches or job out when you are not sure: empty is better than wrong. A section about two things is better as two sections.
+Short forms: in each section, spell out every acronym once beside it, "wavefront sensor (WFS)". A section is found and read alone, and people
+search with either form. If you are not sure what one stands for, look it up or ask; don't guess."""
+
+
+def _guide() -> str:
+    """How to tag, with this site's categories, for whoever is about to save. Empty if this server does not search by category."""
+    c = _passages.categories if _passages else None
+    return f"\n\n## Tags and short forms\n\n{TAGS}\n\nThe categories:\n{c.guide()}\n" if c else ""
+
+
+def _untagged(items: list[dict]) -> list[str]:
+    if not SMALL:
+        return []
+    _wait_ready()
+    own = {p[1].removesuffix(".md") for i in items if len(p := i["path"].split("/")) > 1 and p[0] != "core"}
+    found = [x for i in items for x in _passages.untagged(i["path"], notes.read(i["path"]) or "", i["content"], own)]
+    return found and [*found[:25], *([f"... and {len(found) - 25} more"] if len(found) > 25 else []), _guide().strip()]
 
 
 @mcp.tool()
@@ -574,6 +605,11 @@ async def submit_notes(ctx: Context, title: str, summary: str, author: str, chan
     people (DISTILL.md, "What never goes in"). Passwords, tokens, keys, email addresses and
     phone numbers are rejected.
 
+    Tag every section you add or change: <!-- tags: type=<category>; system=...; touches=...; job=... --> right under its
+    heading, or "tags: ..." in the header for the whole file. You choose the category, one a section, because you know the
+    whole job. get_note("DISTILL.md") ends with the categories and what belongs in each; a section without one is refused.
+    Spell out each acronym once in every section, beside the short form.
+
     Keep history. Text that was true at its time, or was believed and turned out wrong, explains why
     something was done: don't delete it, mark it, and write the current fact beside it. Above a paragraph,
     right under a heading (whole section), or as status: in the file header (whole file):
@@ -591,7 +627,7 @@ async def submit_notes(ctx: Context, title: str, summary: str, author: str, chan
     items = [c.model_dump() for c in changes]
     errs = notes.check(items)
     if not errs:
-        errs = await asyncio.to_thread(notes.stale, items) or await asyncio.to_thread(_others, items, checked)
+        errs = await asyncio.to_thread(notes.stale, items) or await asyncio.to_thread(_untagged, items) or await asyncio.to_thread(_others, items, checked)
     if errs:
         raise ToolError("not submitted:\n" + "\n".join(errs[:30]))
     try:
@@ -610,13 +646,13 @@ def brief(system: str) -> str:
 @mcp.prompt()
 def distill() -> str:
     """Distill what this session learned into the team notes and submit it for review."""
-    return notes.read("DISTILL.md") or "DISTILL.md is missing from the notes repo."
+    return (notes.read("DISTILL.md") or "") + _guide() or "DISTILL.md is missing from the notes repo."
 
 
 @mcp.prompt()
 def distill_all() -> str:
     """Distill this user's past local Claude sessions into the team notes."""
-    return notes.read("DISTILL_ALL.md") or "DISTILL_ALL.md is missing from the notes repo."
+    return (notes.read("DISTILL_ALL.md") or "") + _guide() or "DISTILL_ALL.md is missing from the notes repo."
 
 
 @mcp.custom_route("/start", methods=["GET"])

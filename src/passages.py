@@ -12,8 +12,9 @@ Tags. system: what the source says (a note's folder, a record's systems), plus e
 with none belongs to every system. job: reboot, restart, install ... guessed from the words. A person overrides the
 guess in a note's text, for a file or for one section:
     tags: job=reboot; system=ted,ag            (in the file header)
-type: what kind of text it is, whatever source it came from: notes, faults, procedures, manuals ... (records.types); a person
-sets it for a note with tags: type=procedures
+type: what kind of text it is: a category of the site's list (categories.py). The session that saves a note chooses it, for the
+file or a section, because it knows the whole job:   tags: type=recovery; system=ted; touches=ag; job=reboot
+touches: systems the text only mentions or has an effect on, beside those it is about (system).
 from: where a text came from before it was a note, e.g. from=scratch-pad (pad.py). It is shown with the piece, and changes nothing in the search.
     <!-- tags: job=reboot; system=ted,ag -->   (under a heading)
 
@@ -139,6 +140,24 @@ def _tags(text: str) -> dict:
     return out
 
 
+def sections(title: str, meta: dict, body: str):
+    """A note's sections: (title and headings, text without its tag line, the tags a person or session gave it)."""
+    filetags, trail = _tags(str(meta.get("tags", ""))), []
+    for sec in re.split(r"(?m)^(?=#{1,4} )", body):
+        if not sec.strip():
+            continue
+        first, _, rest = sec.partition("\n")
+        if first.startswith("#"):
+            level = len(first) - len(first.lstrip("#"))
+            trail = trail[:max(level - 2, 0)] + ([first.lstrip("# ").strip()] if level > 1 else [])
+        else:
+            rest = sec
+        if re.match(r"(notes )?index\b|sources\b|related notes", trail[-1] if trail else "", re.I):
+            continue                  # a list of files is not knowledge
+        own = TAGLINE.search(rest)
+        yield " > ".join([title, *trail]), TAGLINE.sub("", rest).strip(), {**filetags, **(_tags(own[1]) if own else {})}
+
+
 def weights(text: str) -> dict:
     """faults=4, jira=1 -> {"faults": 4.0, "jira": 1.0}; anything else in the text is left out."""
     return {k.lower(): float(v) for k, v in re.findall(r"([\w-]+)\s*[=:]\s*(\d+(?:\.\d+)?)", text)}
@@ -224,7 +243,7 @@ def _piece(source: str, path: str, where: str, text: str, date: str, home: str, 
     also = {x.lower() for x in names.findall(full)} if names else set()
     return {"id": hashlib.sha256(f"{path}\0{full}".encode()).hexdigest()[:8],
             "source": source, "type": min(human.get("type", ()), default=""), "date": date, "path": path, "where": where, "text": text, "home": home,
-            "systems": human.get("system") or (set(systems) | also) - {""},
+            "systems": human.get("system") or (set(systems) | also) - {""}, "touches": human.get("touches", set()),
             "jobs": human.get("job") or {j for j, rx in JOB_RX.items() if rx.search(full)},
             "human": bool(human.keys() - {"from", "type"}), "from": sorted(human.get("from", ())),
             "mark": mark, "fixes": fixes or [], "exact": {x.lower() for x in EXACT.findall(full)}}
@@ -278,26 +297,10 @@ class Passages:
         for d in docs:
             if d["path"].startswith("TEAM") or d["system"] == "" and not d["path"].startswith("core/"):
                 continue
-            filetags = _tags(str(d["meta"].get("tags", "")))
             st, _, more = str(d["meta"].get("status", "")).partition(";")
             filemark = {"status": st.strip().lower(), **_fields(more)} if st.strip().lower() in ("older", "uncertain") else None
             days = notes.line_dates(d["path"])
-            trail: list[str] = []
-            for sec in re.split(r"(?m)^(?=#{1,4} )", d["body"]):
-                if not sec.strip():
-                    continue
-                first, _, rest = sec.partition("\n")
-                if first.startswith("#"):
-                    level = len(first) - len(first.lstrip("#"))
-                    trail = trail[:max(level - 2, 0)] + ([first.lstrip("# ").strip()] if level > 1 else [])
-                else:
-                    rest = sec
-                if re.match(r"(notes )?index\b|sources\b|related notes", trail[-1] if trail else "", re.I):
-                    continue                  # a list of files is not knowledge
-                own = TAGLINE.search(rest)
-                human = {**filetags, **(_tags(own[1]) if own else {})}
-                where = " > ".join([d["title"], *trail])
-                body = TAGLINE.sub("", rest).strip()
+            for where, body, human in sections(d["title"], d["meta"], d["body"]):
                 fixes = [(k.strip().lower(), _fields(m[2] or "")) for m in CORRECTS.finditer(body) for k in m[1].split(",")]
                 for text, mark in [(t, k or filemark) for run, k in _marked(CORRECTS.sub("", body)) for t in _cut(run.strip())]:
                     self.items.append(_piece(NOTES, d["path"], where, text, _day(days, text), d["system"], {d["system"]}, names, human, mark, fixes))
@@ -348,6 +351,24 @@ class Passages:
         """The piece that holds the current text for an old one: of those its mark points at, the best for the question."""
         at = (self.items[i]["mark"] or {}).get("at") or []
         return max(at, key=lambda j: (sum(float(s[j]) / (float(s.max()) or 1) for s in scores), -j)) if at else None
+
+    def untagged(self, path: str, old: str, new: str, own: set) -> list[str]:
+        """What is wrong with the tags of the sections an edit adds or changes; none without a category list. Sections left alone
+        are not asked about: they keep what was read of them. A changed text is a new passage, the old reading is gone."""
+        def cut(text: str) -> list:
+            meta, body = notes._header(text)
+            return list(sections(str(meta.get("title") or path), meta, body))
+        before, out, known = cut(old), [], self.names | own
+        for where, body, tags in cut(new) if self.categories else ():
+            if not COMMENT.sub("", body).strip() or (where, body, tags) in before:
+                continue
+            kind = tags.get("type", set())
+            if len(kind) != 1 or not kind <= set(self.categories.names):
+                out.append(f"{path}, \"{where}\": " + (f"type={','.join(sorted(kind))} is not one category of the list" if kind else "no type"))
+            for tag, may in (("system", known), ("touches", known), ("job", set(JOBS))):
+                if odd := tags.get(tag, set()) - may:
+                    out.append(f"{path}, \"{where}\": {tag}={','.join(sorted(odd))} is not known; use one of {', '.join(sorted(may))}, or leave {tag} out")
+        return out
 
     def left_behind(self, path: str, title: str, old: str, new: str, skip: set, most: int = 8) -> list[dict]:
         """Pieces of other files that may still say what an edit takes out. Searched with the sentences the edit

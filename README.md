@@ -43,9 +43,9 @@ Overrides: the comments at the top of install.sh.
 | prompt `distill` | `/mcp__gnops-kb__distill` distills the current session and submits it |
 | prompt `distill_all` | `/mcp__gnops-kb__distill_all` distills your past local sessions |
 
-### The small core (`CORE_MODE=small`, off by default)
+### The small core (`CORE_MODE=small`: what `install.sh` sets up; off by default with the RPM)
 
-By default every session reads the whole core first, about 45k tokens. With
+With `full` every session reads the whole core first, about 45k tokens. With
 `CORE_MODE=small` it reads a short one, `CORE.md` in the notes repo plus one
 line per system, and asks for the rest:
 
@@ -80,8 +80,11 @@ line per system, and asks for the rest:
   it came from. A site's team keeps its own list, a text file: each category with its name, what belongs in it and what does not,
   and which sources are all of one category. A second file holds what a model read, passage by passage; it is made beside
   the server, which itself uses no model for it. Both come with the notes repo's release. A passage nobody has read
-  yet, such as a new note, takes the main category of the nine read passages closest to it in meaning; a tag
-  `<!-- tags: type=<category> -->` in a note decides by itself. `/health` says how many passages got theirs which way.
+  yet, such as a new note, takes the main category of the nine read passages closest to it in meaning; the tag of a
+  note goes before all of it. **The session that saves chooses it**, section by section, because it knows the whole job:
+  `<!-- tags: type=<category>; system=ted; touches=ag; job=reboot -->`. `submit_notes` refuses a new or changed section without a
+  category and answers with the list; `get_note("DISTILL.md")` ends with it; `save_correction` gives the corrected section the
+  category its passage had, or the one the session names. `/health` says how many passages got theirs which way.
 - **History:** text that is no longer true stays, marked `<!-- status: older; now=...; why=... -->`
   (or `uncertain`); a ticket or document is marked from the note that corrects it,
   `<!-- corrects: KEY; text=...; why=... -->`. Search shows the current text first and labels the
@@ -141,6 +144,7 @@ line per system, and asks for the rest:
   | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
   | `KB_ONE_RANKING` | `off` | one ranking with a minimum per bucket |
   | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is (`source`, `category`, `type` from `types.json`, `tags`, `off`), how many, characters guaranteed to each |
+  | all of the search by category | `src/settings-category.env` | the tested values together; what a new install starts with |
   | `KB_CATEGORIES` | `gn` | with `category`: which list, `categories-<name>.toml` and `tags-<name>.tsv.gz` |
   | `KB_CHUNKS`, `KB_MORE_CHUNKS`, `KB_BUCKET_CHUNKS` | 0, 8, 1 | count passages instead of characters: in a first search (0: by characters), in a follow-up, for each bucket; every passage whole |
   | `KB_BUCKET_SHAPE` | empty | graded buckets: `4,3,2` gives the best-matching bucket 4 times its number, the next 3, then 2, the others one |
@@ -158,7 +162,7 @@ line per system, and asks for the rest:
   | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
   | `KB_ASK` | `on` | sessions ask "Can I save the correction?"; `off` also removes `save_correction` |
 
-  `install.sh` keeps the `KB_` lines of the settings file when it is run again.
+  `install.sh` gives a new install the small core and the search by category; one that is already there keeps its settings.
 - **Ready-made data** (`src/release.py`): the notes repo has a release, `kb-data`, with
   the vectors and the other sources. The server gets it at the first start and looks
   for newer files at every refresh, with the token that clones the notes. The notes

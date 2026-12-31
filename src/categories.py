@@ -106,6 +106,10 @@ class Categories:
                 c = votes.most_common(1)[0][0]
                 items[i]["fits"] = {c: 3} if c else {}
 
+    def guide(self) -> str:
+        """The list as a session that saves something needs it."""
+        return "\n".join(f"- {k}: {c.get('name', k)}. {c.get('belongs', '')} Not here: {c.get('not_here', 'nothing')}" for k, c in self.names.items())
+
     def about(self) -> str:
         return f"{NAME}: {len(self.names)} categories; passages " + ", ".join(f"{n} {how}" for how, n in self.said.most_common())
 

@@ -36,6 +36,7 @@ description: smoke-test briefing from test_client.py
 folders: kbtest
 ---
 ## What it is
+<!-- tags: type=CATEGORY -->
 A briefing written by test_client.py.
 """
 
@@ -79,9 +80,11 @@ async def main(url: str, submit: bool):
             await call(s, "list_notes", {"system": "vme-iocs", **k})
             await call(s, "get_note", {"path": "TEAM.md", **k})
             if submit:
+                rules = await call(s, "get_note", {"path": "DISTILL.md", **k})
+                kind = (re.search(r"(?m)^The categories:\n- ([\w-]+):", rules) or [0, "none"])[1]
                 await call(s, "submit_notes", {
                     "title": "Test proposal", "summary": "from test_client.py", "author": "test", **k,
-                    "changes": [{"path": "briefings/kbtest.md", "content": BRIEFING}]})
+                    "changes": [{"path": "briefings/kbtest.md", "content": BRIEFING.replace("CATEGORY", kind)}]})
             await call(s, "submit_notes", {
                 "title": "Must be rejected", "summary": "header check", "author": "test", **k,
                 "changes": [{"path": "notes/kbtest/y.md", "content": "# No header\n"}]})

@@ -59,5 +59,25 @@ def page(text: str | None, system: str, key: str, title: str, wrong: str, right:
             f"{right.strip()}\n\n{key} says otherwise ({time.strftime('%Y-%m-%d')}): {_one(why)}\n")
 
 
+def tagged(text: str, p: dict, kind: str, ps: "passages.Passages", given: bool) -> str:
+    """The corrected section with its category, so that the new text needs no guess. A section whose other passages are of another
+    kind stays as it is, unless the session chose the category: the tag would count for all of them."""
+    if not kind:
+        return text
+    note = p["source"] == passages.NOTES
+    if note and not given and {next(iter(q["fits"]), "") for q in ps.items if (q["path"], q["where"]) == (p["path"], p["where"])} != {kind}:
+        return text
+    name = p["where"].split(" > ")[-1] if note else _one(p["where"])
+    heads = list(re.finditer(rf"(?m)^##+ {re.escape(name)}[ \t]*\n", text))
+    if not heads or note and len(heads) > 1:
+        return text
+    at = heads[-1].end()                                # on the page of corrections the newest is the last
+    rest = text[at:]
+    end = re.search(r"(?m)^#{1,4} ", rest)
+    if passages.TAGLINE.search(rest[:end.start() if end else None]):
+        return text                                     # has its tags already
+    return f"{text[:at]}<!-- tags: type={kind} -->\n{rest}"
+
+
 def piece(ps: "passages.Passages", pid: str) -> dict | None:
     return next((p for p in ps.items if p["id"] == pid.strip("[] ")), None)

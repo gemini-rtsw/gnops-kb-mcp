@@ -74,6 +74,29 @@ passages.CHUNKS, passages.BUCKETS = 4, 3
 shown = [next(iter(p["fits"]), "") for v in P.find("pump", budget=100, count=4).values() for p in v]
 assert {"changes", "recovery", "design"} <= set(shown), "every category has its place, though the documents match best"
 
+# saving: each section added or changed needs one category of the list; what is left alone is not asked about
+now = (tmp / "notes/notes/alpha/pump.md").read_text()
+ask = lambda new, old=now: P.untagged("notes/alpha/pump.md", old, new, {"alpha"})  # noqa: E731
+assert ask(now) == [], "nothing changed"
+more = now + "\n## Oil\n{}Use the thin oil.\n"
+assert len(ask(more.format(""))) == 1 and "Oil" in ask(more.format(""))[0] and "no type" in ask(more.format(""))[0]
+assert ask(more.format("<!-- tags: type=design; system=alpha; job=install -->\n")) == []
+assert "not one category" in ask(more.format("<!-- tags: type=oil -->\n"))[0] and "not one category" in ask(more.format("<!-- tags: type=design,recovery -->\n"))[0]
+assert "job=oiling is not known" in ask(more.format("<!-- tags: type=design; job=oiling -->\n"))[0]
+assert "system=omega is not known" in ask(more.format("<!-- tags: type=design; system=omega -->\n"))[0]
+assert len(ask(now.replace("put the spare in", "fit the spare"))) == 1, "a changed text lost what was read of it"
+assert ask(now.replace("description: Pump\n", "description: Pump\ntags: type=design\n") + "\n## Oil\nThin.\n") == [], "a tag in the header holds for the whole file"
+assert ask(now, "") and "By hand" not in " ".join(ask(now, "")), "a new file: every section without a tag"
+assert "- recovery: recovery. x Not here: y" in P.categories.guide()
+import correction  # noqa: E402
+swap = of(P, "Swap")
+fixed = correction.in_note(now, "notes/alpha/pump.md", "put the spare in", "Take the pump out and fit the new one.", "no spare left")
+assert "## Swap\n<!-- tags: type=recovery -->\n" in correction.tagged(fixed, swap, "recovery", P, given=False), "a corrected section keeps its kind"
+assert correction.tagged(fixed, of(P, "By hand"), "design", P, given=True) == fixed, "a section that has its tag keeps it"
+page = correction.page(None, "alpha", "D1", of(P, "D1")["where"], "stopped", "It ran.", "wrong pump")
+page = correction.tagged(page, of(P, "D1"), "recovery", P, given=False)
+assert f"## {of(P, 'D1')['where']}\n<!-- tags: type=recovery -->\n<!-- corrects: D1;" in page
+
 (own / "categories-north.toml").write_text('[records]\ntickets = "nowhere"\n[categories.changes]\nname = "x"\n')
 assert make().categories is None, "a list that contradicts itself is not used"
 (own / "categories-north.toml").unlink()
