@@ -15,18 +15,18 @@ MCP_ALLOWED_HOSTS=
 NOTES_REMOTE=https://github.com/gemini-rtsw/gnops-kb-notes.git
 NOTES_BRANCH=main
 # Fine-grained token for NOTES_REMOTE only: Contents read/write, Pull requests
-# read/write. Used to fetch, push proposal branches and open pull requests.
+# read/write. Used to fetch, push proposal branches and open pull requests. Leave it empty: the setup asks for it.
 GITHUB_TOKEN=
 # full: every session reads the whole core first (about 45k tokens). small: a short core
 # (CORE.md in the notes repo), then start_task and find bring what the task needs.
-CORE_MODE=full
+CORE_MODE=small
 # With the small core, sessions ask "Can I save the correction?" when the person corrects something. off: they don't.
 KB_ASK=on
 # Searching in steps: a first search returns a small answer and asks the session for follow-up searches, which it
 # writes from what it has just read. on (2 follow-ups), a number, or off: every search is one full answer.
 KB_FOLLOW=on
 # Characters of passages in a first search and in each follow-up, with KB_FOLLOW on.
-KB_FIRST=8000
+KB_FIRST=16000
 KB_MORE=5500
 # Room by match: a category that matches the situation badly gives room to those that match it well.
 # on (strength 8), a number, or off: the sizes a session chose stand exactly as given.
@@ -35,10 +35,11 @@ KB_MATCH=on
 # One ranking over everything. Each bucket first gets a guaranteed minimum of its best passages (breadth), then the
 # best passages of all fill what is left of the return size (depth). buckets x minimum must stay well below the return
 # size, or nothing is left for the best hits. off: the search as it was, with a fixed room per category.
-KB_ONE_RANKING=off
+KB_ONE_RANKING=on
 #
-# TO SWITCH THE SEARCH BY CATEGORY ON: CORE_MODE=small, and the values in src/settings-category.env (in the image: /app). A new
-# install with install.sh starts that way; this file keeps the old search until someone changes it.
+# This file starts a new server with the search by category, with the same settings as a new install with install.sh:
+# those of src/settings-category.env. Building the package fails if the two differ. A server that is already set up keeps its own
+# file on an upgrade; to take the search on, put those lines in (in the image: /app/settings-category.env) and run the setup.
 #
 # 1. Return size: KB_FIRST above, in characters. Up: more right answers, but more for Claude to read, and each step up
 #    adds less. Down: cheaper, and answers get cut off. Tested with 16000. The whole answer, warnings included, may
@@ -50,24 +51,24 @@ KB_ROOM=22000
 #    left out for being long; KB_BUCKET_CHUNKS of them for each bucket. A passage is about 640 characters, those a search
 #    finds about 840. KB_CHUNKS=0: by characters. KB_CAP is only a safety net, in characters: at the cap the search stops.
 #    Claude Code gave results of 48,500 characters whole and put those of 63,000 in a file (December 2026).
-KB_CHUNKS=0
+KB_CHUNKS=30
 KB_MORE_CHUNKS=8
 KB_BUCKET_CHUNKS=1
 #    Graded buckets: 4,3,2 gives the best-matching bucket 4 times its number (or its minimum), the next 3, then 2, all others
 #    one. Longer or steeper: more depth where the match is best. Empty: all equal. Follow-ups are graded less, being smaller.
-KB_BUCKET_SHAPE=
+KB_BUCKET_SHAPE=4,4,3,3,2,2
 #    Sizes by match instead: this share of the answer goes to the buckets by how well each matches, one passage at least.
 #    0: off. KB_BUCKET_BOOST makes the buckets larger that hold what the session asked for (its sizes and systems).
 KB_BUCKET_POOL=0
 KB_BUCKET_BOOST=0
 KB_CAP=45000
 # 2. Number of buckets. Up: more different sources or systems in every answer. Down: more room for the best hits.
-KB_BUCKETS=7
+KB_BUCKETS=9
 #    Follow-ups, being smaller, have fewer in proportion. What a bucket is: source (notes, faults, tickets ...),
 #    category (what each passage is about: past faults, recovery, settings ...; the site's own list, see KB_CATEGORIES),
 #    type (what kind of text a whole source or document is, from types.json beside the sources; use 9 buckets),
 #    tags (the most common systems and sources among the first results) or off (no guaranteed space at all).
-KB_BUCKETS_BY=source
+KB_BUCKETS_BY=category
 #    Which list, for KB_BUCKETS_BY=category: categories-<name>.toml and tags-<name>.tsv.gz, from the notes repo's release or put by
 #    hand beside the sources. Each site can have its own list. Without the files, buckets go by source.
 KB_CATEGORIES=gn
@@ -91,7 +92,7 @@ KB_BUCKET_NAMED=0
 KB_BUCKET_SHARED=off
 # 4. Tag boost, 0 to about 0.4. Up: what the session asked for (its sizes and systems) ranks higher, and the answer gets
 #    narrower. 0: only the text of the question counts.
-KB_BOOST=0.1
+KB_BOOST=0.5
 #    type: the sizes also raise the kind of text they stand for (jira=3 raises every ticket), whatever source it came from.
 KB_SIZES_BY=source
 #    0 to 1: what a system counts that a passage only touches, beside those it is about. 0: not at all.
@@ -105,13 +106,13 @@ KB_MULTI=on
 #    on: a question that spells a name out ("half wave plate") is also searched by meaning with the acronym the documents define for it
 #    (HWP), and each passage keeps the better score. The list is collected from the documents at every index. Needs KB_MULTI=on; such a
 #    question takes twice as long.
-KB_SHORT_FORMS=off
+KB_SHORT_FORMS=on
 # 6. Limits that seldom need a change: passages one file or ticket may give to an answer; the part of an answer for exact
 #    mentions (a ticket key, a file name); the raise for the job a session names; how many of the best passages are looked at.
 KB_PER_FILE=6
 #    A text copied from page to page, such as a reminder in every night's log. on: every copy may show. once: one copy, if the
 #    words are the same. dates: also if only dates and numbers differ. 0.5 to 1: also if this share of the words is the same.
-KB_REPEATS=on
+KB_REPEATS=dates
 KB_EXACT_SHARE=0.2
 KB_JOB_BOOST=0.25
 KB_CONSIDERED=3000

@@ -8,7 +8,7 @@
 
 Name:      gnops-kb-mcp
 Version:   0.2.0
-Release:   2.git%{git_hash}%{?dist}
+Release:   3.git%{git_hash}%{?dist}
 Summary:   MCP server serving the team's shared notes (briefings) to Claude sessions
 License:   Proprietary
 Source0:   %{name}-%{version}.tar.gz
@@ -32,10 +32,15 @@ needs, while an older one keeps answering, and then starts it.
 %build
 # Pin the setup command to the exact image built alongside this RPM.
 sed -e 's|@IMAGE@|%{appimage}:%{version}-git%{git_hash}|' deploy/%{name}-setup.in > %{name}-setup
+# A new server starts with the same search as a new install on a Mac.
+grep -E '^KB_[A-Z_]+=' src/settings-category.env | while read -r line; do
+    grep -qxF "$line" deploy/%{name}.sysconfig || { echo "ERROR: deploy/%{name}.sysconfig lacks $line" >&2; exit 1; }
+done
 if grep -q '@IMAGE@' %{name}-setup; then echo "ERROR: placeholder not substituted" >&2; exit 1; fi
 
 %install
 install -Dpm 0755 %{name}-setup %{buildroot}%{_sbindir}/%{name}-setup
+install -Dpm 0644 install.sh %{buildroot}%{_libexecdir}/%{name}/install.sh
 install -Dpm 0644 deploy/%{name}.service %{buildroot}%{_unitdir}/%{name}.service
 # 0600: holds the GitHub token for the notes repo.
 install -Dpm 0600 deploy/%{name}.sysconfig %{buildroot}%{_sysconfdir}/sysconfig/%{name}
@@ -58,7 +63,7 @@ exit 0
 if [ $1 -gt 1 ]; then
     echo "gnops-kb-mcp: a running server stays on the version before. To load this one and switch to it: sudo gnops-kb-mcp-setup"
 else
-    echo "gnops-kb-mcp: edit /etc/sysconfig/gnops-kb-mcp, then load everything and start the service: sudo gnops-kb-mcp-setup"
+    echo "gnops-kb-mcp: to ask for the token, load everything and start the service: sudo gnops-kb-mcp-setup"
 fi
 %preun
 %systemd_preun %{name}.service
@@ -67,6 +72,7 @@ fi
 
 %files
 %{_sbindir}/%{name}-setup
+%{_libexecdir}/%{name}
 %{_unitdir}/%{name}.service
 %config(noreplace) %{_sysconfdir}/sysconfig/%{name}
 # The container runs as nobody and keeps the notes checkout here.
@@ -76,6 +82,11 @@ fi
 %ghost %{_sharedstatedir}/%{name}-setup/image.env
 
 %changelog
+* Thu Dec 31 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-3
+- gnops-kb-mcp-setup is the same script as install.sh, and asks for the token.
+- A new server starts with the search by category, as install.sh does. The
+  settings of a server that is already set up stay.
+
 * Thu Dec 31 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-2
 - gnops-kb-mcp-setup loads everything a version needs and then starts it; until
   then, and after a failure or a reboot, the version before stays in use.
