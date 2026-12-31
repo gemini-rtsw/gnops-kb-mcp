@@ -109,6 +109,7 @@ def build_instructions() -> str:
         "(fault status, current config, live values), check it at the source the note names (Jira, "
         "logs, PVs, the repo, the build); if the source disagrees, say so and propose a note update. "
         "Keep apart what you checked from what you only read.\n"
+        + tasks.ABSENT + "\n" +
         f"Systems with a briefing ({'start_task finds the right one' if SMALL else 'all included in the core'}): {systems}.\n"
         f"Look things up, never guess: the core starts with how to find things ({'find' if SMALL else 'search_notes'}, get_note, "
         "list_notes, then the primary source). If something is not in the KB and you cannot check it, "
@@ -126,16 +127,20 @@ _passages: passages.Passages | None = None
 _indexed = ""      # the notes commit they were built from
 _ready = threading.Event()      # set once the first index is there; start_task and find wait for it
 _gap = ""          # what the search can't see yet, said with every answer; empty once everything is in
+_by_words = ""     # while that is so: the notes commit the search by words was built from
+_files = threading.Lock()       # the checkout is not replaced while an index reads it
+_swap = threading.Lock()        # one new search at a time, so that a partial one never takes the place of a whole one
 
 
 def _missing(with_sources: bool) -> str:
     """After a start the notes answer at once; the rest can take minutes on a new version. An answer in between must say so."""
     if with_sources and records.files():
         return ("**The server has just started: this search went by words only, the search by meaning is still loading.** "
-                "If you don't find it, ask again in a minute.\n\n")
+                "If you don't find it, say \"I can't tell yet\", not \"there is none\", and ask again in a minute.\n\n")
     names = ", ".join(records.names()) or "the other sources, if there are any"
     return (f"**NOT EVERYTHING WAS SEARCHED. The server has just started, and these are still loading: {names}.** Only the team's notes "
-            "were searched. Tell the person so, don't conclude that something never happened or isn't known, and ask again in a few minutes.\n\n")
+            "were searched. Tell the person so. What you don't find here may still be there: say \"I can't tell yet\", not \"there is none\", "
+            "and ask again in a few minutes.\n\n")
 
 
 def reload() -> None:
@@ -148,21 +153,38 @@ def reload() -> None:
 
 def reindex() -> None:
     """Rebuild the search when a note changed. Takes seconds, so never in the way of an answer."""
-    global _index, _passages, _indexed, _gap
+    global _index, _passages, _indexed, _gap, _by_words
     if SMALL and _passages is not None:
         release.fetch()
-    if SMALL and (now := f"{notes.head()} {records.stamp()}") != _indexed:
-        index = lookup.Index()
+    with _files:
+        now = f"{notes.head()} {records.stamp()}" if SMALL else ""
+        index = lookup.Index() if now != _indexed else None
+    if index:
         whole = _passages is not None or passages.ready()
         new = passages.Passages(index.docs, whole)
         if _passages is None:                 # first start: answer by words while the vectors, and new sources, are indexed
-            _gap = _missing(whole)
+            _gap, _by_words = _missing(whole), now.partition(" ")[0]
             _passages, _index = new, index
             _ready.set()
             return reindex()                  # now with the release: ready-made vectors, other sources
         new.add_vectors()
-        _passages, _index, _indexed = new, index, now
-        _gap = ""
+        with _swap:
+            _passages, _index, _indexed = new, index, now
+            _gap = ""
+
+
+def reindex_words() -> None:
+    """While the first load runs, minutes to hours on a new install: the notes merged since then, by words, like the rest until it is done."""
+    global _index, _passages, _gap, _by_words
+    if not _gap or notes.head() == _by_words:
+        return
+    with _files:
+        head, index = notes.head(), lookup.Index()
+    whole = passages.ready()
+    new = passages.Passages(index.docs, whole)
+    with _swap:
+        if _gap:                              # not if the load ended meanwhile: that search is whole
+            _passages, _index, _by_words, _gap = new, index, head, _missing(whole)
 
 
 def index_only() -> None:
@@ -686,20 +708,32 @@ async def health(request: Request) -> Response:
                          "categories": _passages.categories.about() if _passages and _passages.categories else "off", "briefings": [b["system"] for b in notes.briefings()]})
 
 
-def refresher() -> None:
+def first_load() -> None:
     try:
         reindex()      # the first build, beside the server: clients give up on one that is slow to answer
     except Exception as e:
         print(f"index failed: {e}", flush=True)
+
+
+def refresher() -> None:
+    load = threading.Thread(target=first_load, daemon=True)      # beside the refreshes: it can take hours, and new notes don't wait for it
+    load.start()
     while True:
-        time.sleep(REFRESH_SECONDS)
+        if load.is_alive():
+            load.join(REFRESH_SECONDS)        # done earlier: what was merged meanwhile goes in at once
+        else:
+            time.sleep(REFRESH_SECONDS)
         try:
-            notes.refresh()
+            with _files:
+                notes.refresh()
         except Exception as e:  # keep serving the last good checkout
             print(f"refresh failed: {e}", flush=True)
         try:
             reload()
-            reindex()
+            if load.is_alive():
+                reindex_words()
+            else:
+                reindex()
         except Exception as e:  # one bad note must not stop later refreshes
             print(f"reload failed: {e}", flush=True)
         if pad.ON:

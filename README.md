@@ -92,7 +92,8 @@ line per system, and asks for the rest:
   the old thing.
 - **After a start** the notes answer at once. On a new version the index of the other
   sources is built first (minutes, then kept on disk); until then every answer says what was not searched,
-  and `/health` says `"search": "loading"`. To avoid the gap, build it while the old version still
+  and `/health` says `"search": "loading"`. Notes merged meanwhile are fetched every `REFRESH_SECONDS` and
+  found by words; the search by meaning gets them right after the load. To avoid the gap, build it while the old version still
   serves: `python server.py --index` with the new image and the same `/data` (install.sh does).
 - **Searching in steps** (`src/start_task.py`, on, `KB_FOLLOW=off`): a first search (`start_task`, or
   `find` with `step` 0) returns 8,000 characters of passages and ends by asking for a follow-up;

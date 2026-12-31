@@ -22,6 +22,11 @@ FOLLOW = int(notes.number("KB_FOLLOW", 2))       # follow-ups a session is told 
 #                                                  and every search is one full answer, as before
 FIRST = int(notes.number("KB_FIRST", 8000))      # characters of passages in a first search (start_task, or find with step 0)
 MORE = int(notes.number("KB_MORE", 5500))        # ... and in each follow-up
+# The rule on "there is none": in the server's instructions, and again where a search ends. A session once said twice that a setting did
+# not exist; its name stood in an interface document and in the code.
+ABSENT = ("Before you say that something does not exist, is not set or is not possible, look where it would be defined: the interface "
+          "documents (find, with room for the documents) and the current code (is your copy up to date?). If you could not look there, a "
+          "tool failed, or the KB says it is still loading, say \"I can't tell yet\" and what is missing, not \"there is none\".")
 CLOSE = 0.6          # a runner-up this near the best system counts as "could be this one"
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d{2,6})\b", re.I)
 
@@ -114,7 +119,7 @@ def again(step: int, ids) -> str:
     if not FOLLOW:
         return ""
     if step >= FOLLOW:
-        return ("\n\n## Follow-ups done\nAnswer or act from all you have read. When the person reports something new, or the "
+        return (f"\n\n## Follow-ups done\nAnswer or act from all you have read. {ABSENT} When the person reports something new, or the "
                 "question changes, call find again with step=0, and make its follow-ups.")
     return (f"\n\n## Search again now: follow-up {step + 1} of {FOLLOW}, required\nBefore you answer or act, call find with "
             f"step={step + 1} and have={','.join(ids)}. Write the situation anew from what you have just read: go after what "
