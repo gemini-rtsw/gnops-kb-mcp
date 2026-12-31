@@ -55,6 +55,7 @@ import multi
 import notes
 import numpy as np
 import records
+import short_forms
 
 TARGET, MAX = 700, 1500      # characters: join pieces up to TARGET, cut above MAX
 EVERY = 2                    # in each category, files that belong to every system (no system tag) that get one passage first
@@ -290,6 +291,8 @@ def _source(path: Path, names: re.Pattern | None = None) -> tuple[list[dict], Wo
 
 
 class Passages:
+    forms = None                            # acronyms (short_forms.py), only with multi-vector and KB_SHORT_FORMS
+
     def __init__(self, docs: list[dict], sources: bool = True):
         self.names = {b["system"] for b in notes.briefings()}
         names = _names_rx(self.names)
@@ -396,6 +399,9 @@ class Passages:
             if self.categories:
                 self.categories.near(self.items, self.unread, self.vec)
         if ONE and MULTI and self.items and (model := multi.load()):
+            if short_forms.ON:
+                self.forms = short_forms.ShortForms(self.items)
+                print(f"short forms: {len(self.forms.of)} names", flush=True)
             try:
                 self.many = model.passages(self.texts(), self.source)
             except OSError as e:                # the files can't be written (another process holds them, a full disk): one vector per passage
@@ -534,17 +540,20 @@ class Passages:
         neither counts more only because its numbers are larger. The session's sizes and systems raise what they name by up
         to BOOST. Each bucket first takes BUCKET_MIN of its best passages, then the best of all fill the rest.
         With count, room is counted in passages: count in all, BUCKET_CHUNKS per bucket, and CAP characters as the safety net."""
+        def scale(s, low: float):
+            return np.clip((s - low) / max(float(s.max()) - low, 1e-9), 0, 1)
         if self.many is not None:
-            scores = [self._bm25(lookup.words(situation)), multi.load().scores(situation, self.many)]
+            meaning = multi.load().scores(situation, self.many)
+            if self.forms and (short := self.forms.shorten(situation)) != situation:     # also with the acronyms in place of the names
+                other = multi.load().scores(short, self.many)
+                meaning = np.maximum(*(scale(s, float(np.median(s))) for s in (meaning, other)))
+            scores = [self._bm25(lookup.words(situation)), meaning]
         else:
             scores = self.scores(situation)
         ratio = RATIO if self.many is not None else min(RATIO, 0.5)
         part = min(1, count / CHUNKS if count and CHUNKS else 1 if count else budget / SIZE)      # a smaller answer has fewer buckets
         buckets = round(BUCKETS * part)
         least, enough = (BUCKET_CHUNKS, 1) if count else (BUCKET_MIN, 150)       # a bucket's room; less than enough is no room
-
-        def scale(s, low: float):
-            return np.clip((s - low) / max(float(s.max()) - low, 1e-9), 0, 1)
         both = scale(scores[0], 0.0)
         if len(scores) > 1:
             both = (1 - ratio) * both + ratio * scale(scores[1], float(np.median(scores[1])))

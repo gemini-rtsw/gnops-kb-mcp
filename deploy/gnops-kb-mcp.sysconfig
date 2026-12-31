@@ -101,6 +101,10 @@ KB_RATIO=0.9
 #    Meaning by multi-vector: finds more, needs 4 GB of disk for 275,000 passages. They come with the notes repo's release;
 #    without it making them takes an hour or two, once. off: by the small embedding, for which KB_RATIO counts as at most 0.5.
 KB_MULTI=on
+#    on: a question that spells a name out ("half wave plate") is also searched by meaning with the acronym the documents define for it
+#    (HWP), and each passage keeps the better score. The list is collected from the documents at every index. Needs KB_MULTI=on; such a
+#    question takes twice as long.
+KB_SHORT_FORMS=off
 # 6. Limits that seldom need a change: passages one file or ticket may give to an answer; the part of an answer for exact
 #    mentions (a ticket key, a file name); the raise for the job a session names; how many of the best passages are looked at.
 KB_PER_FILE=6

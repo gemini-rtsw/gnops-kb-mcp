@@ -157,6 +157,7 @@ line per system, and asks for the rest:
   | `KB_SYSTEM_BUCKETS` | 0 | beside them: one more for each of the best systems that the answer does not show yet |
   | `KB_BOOST`, `KB_RATIO` | 0.1, 0.9 | how much the session's sizes and systems count; words (0) or meaning (1) |
   | `KB_MULTI` | `on` | with one ranking: search by meaning with multi-vector |
+  | `KB_SHORT_FORMS` | `off` | with multi-vector: a question is also searched with the acronyms the documents define (`src/short_forms.py`) |
   | `KB_LIMIT` | 24000 | characters of one whole answer, warnings included |
   | `KB_PAD` | `on` | the scratch pad; `off` removes its tools, fields and texts |
   | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
@@ -245,6 +246,7 @@ python test_vectors.py                                     # vectors of another 
 python test_shelf.py                                       # the multi-vector files in the release, no network, no model
 python test_multi.py                                       # multi-vector and the one ranking, no model
 python test_categories.py                                  # the list, the tags, and text nobody has read
+python test_short_forms.py                                 # acronyms from the documents
 python test_correction.py; python test_confidence.py      # what a correction does to a note; reports follow the words
 python test_start.py                                       # an answer given while sources still load says so
 python test_client.py http://localhost:8002/mcp            # --submit: also a real test proposal (test servers only)
