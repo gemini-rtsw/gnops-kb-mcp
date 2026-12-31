@@ -91,6 +91,9 @@ assert "- recovery: recovery. x Not here: y" in P.categories.guide()
 import correction  # noqa: E402
 swap = of(P, "Swap")
 fixed = correction.in_note(now, "notes/alpha/pump.md", "put the spare in", "Take the pump out and fit the new one.", "no spare left")
+assert fixed.index("## Swap") < fixed.index("fit the new one") < fixed.index("status: older") < fixed.index("put the spare in"), "under its heading"
+table = correction.in_note("---\ntitle: x\n---\n## Hosts\n<!-- tags: type=design -->\n| a | b |\n|---|---|\n| one | two |\n", "p", "| one | two |", "One is three.", "moved")
+assert table.index("## Hosts") < table.index("type=design") < table.index("One is three") < table.index("| a | b |")
 assert "## Swap\n<!-- tags: type=recovery -->\n" in correction.tagged(fixed, swap, "recovery", P, given=False), "a corrected section keeps its kind"
 assert correction.tagged(fixed, of(P, "By hand"), "design", P, given=True) == fixed, "a section that has its tag keeps it"
 page = correction.page(None, "alpha", "D1", of(P, "D1")["where"], "stopped", "It ran.", "wrong pump")

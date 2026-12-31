@@ -38,10 +38,15 @@ def in_note(text: str, path: str, wrong: str, right: str, why: str) -> str | Non
             for a, b in zip(first, first[1:] + [len(lines)]):
                 if want in " ".join(" ".join(lines[a:b]).split()).lower():
                     lo, hi = a, b
+        lead = 0                                 # a heading and its tag line stay on top, also without an empty line under them
+        while lead < len(lines) - 1 and (lines[lead].startswith("#") or passages.TAGLINE.match(lines[lead])):
+            lead += 1
+        lo = max(lo, lead) if hi is None or hi > lead else lo
         old = "\n".join(lines[lo:hi])
         before, after = "\n".join(lines[:lo]), "\n".join(lines[hi:]) if hi is not None else ""
         if old.lstrip().startswith("|"):         # a row can't carry a mark: the table stays whole, the correction goes above it
-            new = f"Correction ({day}): {right.strip()} The row with \"{_one(wrong)[:120]}\" is out of date: {_one(why)}\n\n{para}"
+            new = f"Correction ({day}): {right.strip()} The row with \"{_one(wrong)[:120]}\" is out of date: {_one(why)}\n\n" + "\n".join(lines[lead:])
+            new = "\n".join(lines[:lead]) + "\n\n" * bool(lead) + new
         else:
             bullet = re.match(r"\s*(?:[-*]|\d+\.) ", old)
             now = right.strip() if not bullet or re.match(r"\s*(?:[-*]|\d+\.) ", right) else bullet[0] + right.strip()
