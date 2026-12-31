@@ -53,6 +53,7 @@ import embed
 import lookup
 import multi
 import notes
+import progress
 import numpy as np
 import records
 import short_forms
@@ -278,6 +279,7 @@ def _source(path: Path, names: re.Pattern | None = None) -> tuple[list[dict], Wo
     try:
         return pickle.loads(kept.read_bytes())      # written below by this server, never fetched
     except Exception:      # noqa: BLE001  none yet, or cut short
+        progress.say(f"indexing by words: {path.name}")
         items = _record_items(path, names)
         got = items, Words(items)
         try:

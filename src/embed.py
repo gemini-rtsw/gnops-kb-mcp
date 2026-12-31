@@ -22,6 +22,8 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")     # leave the host its core
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"               # onnxruntime reports its use to Microsoft otherwise
 import numpy as np  # noqa: E402
 
+import progress  # noqa: E402
+
 DIR = Path(os.environ.get("EMBED_DIR", Path(__file__).parent / "embedder"))
 CACHE = Path(os.environ.get("EMBED_CACHE", Path(os.environ.get("KB_DATA", "/data")) / "vectors"))
 RELEASE = Path(os.environ.get("KB_DATA", "/data")) / "release"
@@ -176,7 +178,7 @@ class Embedder:
                 for i in part:
                     self.keys[want[i]] = len(self.keys)
                 self._write(list(self.keys), self.kept)
-                print(f"embedded {at + len(part)} of {len(new)} new passages", flush=True)
+                progress.say(f"embedded {at + len(part)} of {len(new)} new passages")
             return self.kept[[self.keys[k] for k in want]].astype("float32")
 
 

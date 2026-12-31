@@ -17,7 +17,7 @@ Runs locally in Docker (Mac or Linux), so it works from anywhere.
    - a classic token with `read:packages`, then `docker login ghcr.io -u <github user>` (paste the token as the password);
    - a fine-grained token: owner `gemini-rtsw`, repository `gnops-kb-notes` only,
      Contents and Pull requests read/write. The installer asks for it.
-2. **Install** (re-run to upgrade; settings stay in `~/.gnops-kb`):
+2. **Install** (re-run to upgrade; settings stay in `~/.gnops-kb`). The first time it loads about 5 GB before the server starts:
    ```
    curl -fsSL https://raw.githubusercontent.com/gemini-rtsw/gnops-kb-mcp/main/install.sh | bash
    ```
@@ -90,10 +90,15 @@ line per system, and asks for the rest:
   `<!-- corrects: KEY; text=...; why=... -->`. Search shows the current text first and labels the
   old one. When a note is saved, the server lists pieces of other files that may still say
   the old thing.
-- **After a start** the notes answer at once. On a new version the index of the other
-  sources is built first (minutes, then kept on disk); until then every answer says what was not searched,
-  and `/health` says `"search": "loading"`. To avoid the gap, build it while the old version still
-  serves: `python server.py --index` with the new image and the same `/data` (install.sh does).
+- **Install and upgrade:** `install.sh` first runs `python server.py --index` with the new image and the same `/data`: it
+  loads and builds everything and prints how far it is (step, file of how many, size). The server starts only when that
+  ended without an error; an old one keeps answering until then. If something can't be loaded, nothing is started or
+  replaced, and running the installer again goes on from there (a file cut short starts over, at most 1 GB).
+- **After a restart** of the container or the computer the server reads its index from disk again, a minute or so. It answers
+  in that time, by words only, and every answer says that it is partial. `/health` says `"search": "loading"`, what it is
+  doing (`loading`) and what the search by meaning runs on now (`meaning`). A server started without the step above, as the RPM
+  does, loads everything in this state, which can take hours. Notes merged meanwhile are fetched every `REFRESH_SECONDS`
+  and found by words; the search by meaning gets them right after the load.
 - **Searching in steps** (`src/start_task.py`, on, `KB_FOLLOW=off`): a first search (`start_task`, or
   `find` with `step` 0) returns 8,000 characters of passages and ends by asking for a follow-up;
   the session writes it from what it has just read and passes `step` 1, then 2, each 5,500
