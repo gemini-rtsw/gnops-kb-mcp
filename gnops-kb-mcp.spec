@@ -8,7 +8,7 @@
 
 Name:      gnops-kb-mcp
 Version:   0.2.0
-Release:   3.git%{git_hash}%{?dist}
+Release:   4.git%{git_hash}%{?dist}
 Summary:   MCP server serving the team's shared notes (briefings) to Claude sessions
 License:   Proprietary
 Source0:   %{name}-%{version}.tar.gz
@@ -82,6 +82,9 @@ fi
 %ghost %{_sharedstatedir}/%{name}-setup/image.env
 
 %changelog
+* Thu Dec 31 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-4
+- A token that GitHub refuses is recognised, and the next setup asks for a new one.
+
 * Thu Dec 31 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-3
 - gnops-kb-mcp-setup is the same script as install.sh, and asks for the token.
 - A new server starts with the search by category, as install.sh does. The

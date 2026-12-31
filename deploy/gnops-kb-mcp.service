@@ -1,5 +1,5 @@
 [Unit]
-Description=gnops-kb-mcp MCP server (team notes for Claude sessions)
+Description=gnops-kb-mcp MCP server (set up first with: sudo gnops-kb-mcp-setup)
 After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
