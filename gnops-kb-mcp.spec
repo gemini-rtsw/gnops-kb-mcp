@@ -8,7 +8,7 @@
 
 Name:      gnops-kb-mcp
 Version:   0.2.0
-Release:   2.git%{git_hash}%{?dist}
+Release:   3.git%{git_hash}%{?dist}
 Summary:   MCP server serving the team's shared notes (briefings) to Claude sessions
 License:   Proprietary
 Source0:   %{name}-%{version}.tar.gz
@@ -82,12 +82,14 @@ fi
 %ghost %{_sharedstatedir}/%{name}-setup/image.env
 
 %changelog
-* Thu Dec 31 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-2
-- gnops-kb-mcp-setup, the same script as install.sh, asks for the token, loads
-  everything a version needs and then starts it; until then, and after a failure
-  or a reboot, the version before stays in use.
+* Thu Dec 31 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-3
+- gnops-kb-mcp-setup is the same script as install.sh, and asks for the token.
 - A new server starts with the search by category, as install.sh does. The
   settings of a server that is already set up stay.
+
+* Thu Dec 31 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-2
+- gnops-kb-mcp-setup loads everything a version needs and then starts it; until
+  then, and after a failure or a reboot, the version before stays in use.
 
 * Thu Dec 24 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-1
 - CORE_MODE=small: a short core, start_task and find (words, an embedding model
