@@ -12,7 +12,8 @@ from collections import defaultdict
 
 ON = os.environ.get("KB_SHORT_FORMS", "off").strip().lower() == "on"
 DOCUMENTS = 2
-IN_TEXT = re.compile(r"((?:[A-Za-z][\w/-]*[ \n]){1,6})\(([A-Z][A-Za-z]{1,5}?)s?\)")
+SHORT = re.compile(r"\(([A-Z][A-Za-z]{1,5}?)s?\)")
+BEFORE = re.compile(r"(?:[A-Za-z][\w/-]*[ \n]){1,6}$")           # the words before it; looked for from there, which is much quicker
 IN_TABLE = re.compile(r"(?m)^\W*([A-Z][A-Za-z]{1,5}) ?\| ?([A-Z][\w-]+(?:[ -][\w-]+){1,5})\s*(?:\||$)")
 
 
@@ -25,11 +26,11 @@ class ShortForms:
         found = defaultdict(set)                    # (name, short form) -> the documents that define it
         for p in items:
             text = p["text"]
-            if "(" in text:
-                for m in IN_TEXT.finditer(text):
-                    words = re.split(r"[\s-]+", m[1].strip())[-len(m[2]):]
-                    if _spells(words, m[2]):
-                        found[" ".join(words).lower().rstrip("s"), m[2]].add(p["path"])
+            for m in SHORT.finditer(text) if "(" in text else ():
+                if near := BEFORE.search(text, max(0, m.start() - 200), m.start()):
+                    words = re.split(r"[\s-]+", near[0].strip())[-len(m[1]):]
+                    if _spells(words, m[1]):
+                        found[" ".join(words).lower().rstrip("s"), m[1]].add(p["path"])
             if "|" in text:
                 for m in IN_TABLE.finditer(text):
                     words = re.split(r"[\s-]+", m[2].strip())
