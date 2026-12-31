@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
+import progress
 import shelf
 
 MODEL = Path(os.environ.get("COLBERT_DIR", Path(__file__).resolve().parent / "colbert"))
@@ -224,10 +225,11 @@ class Multi:
                 with self._writing():
                     self._append([k for k, _ in part], vectors)
                 made += len(part)
-                print(f"multi-vector: {made} of {made + len(new) - len(part)} new passages", flush=True)
+                progress.say(f"multi-vector: made here, {made} of {made + len(new) - len(part)} passages")
             if self._ungrouped():
                 with self._writing():
                     if self._ungrouped():
+                        progress.say("multi-vector: sorting into groups, once, a few minutes")
                         self._group()
             place = np.array([self.keys[k] for k in want], "int64")
             got = {"place": place, "rows": self.rows, "count": self.count, "end": np.cumsum(self.count), "middle": None}

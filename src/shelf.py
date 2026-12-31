@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
+import progress
 import release
 
 WIDE = 96
@@ -86,8 +87,8 @@ def get_part(web, assets: list[dict], part: dict, to: Path) -> None:
 
 
 def take(model, text_of: dict[str, str], where: Path) -> None:
-    """Put the vectors of these passages that the release has into the model's own files. Never raises: what is not
-    there afterwards is embedded."""
+    """Put the vectors of these passages that the release has into the model's own files. What is not there afterwards is
+    embedded. Raises only if release.STRICT: the next try goes on with the part that failed."""
     lacks = {k for k in text_of if k not in model.keys}
     if not lacks:
         return
@@ -100,11 +101,10 @@ def take(model, text_of: dict[str, str], where: Path) -> None:
             where.mkdir(parents=True, exist_ok=True)
             release.get(web, a, tmp)
             has = read_list(tmp)
-            for p in has["parts"]:
-                mine = [i for i, k in enumerate(p["keys"]) if k in lacks]
-                if len(mine) / EMBED <= p["size"] / LOAD:
-                    continue
-                print(f"multi-vector: {len(mine)} passages from the release, {p['name']}, {p['size'] >> 20} MB", flush=True)
+            of = [(p, [i for i, k in enumerate(p["keys"]) if k in lacks]) for p in has["parts"]]
+            of = [(p, mine) for p, mine in of if len(mine) / EMBED > p["size"] / LOAD]
+            for n, (p, mine) in enumerate(of, 1):
+                progress.say(f"multi-vector: part {n} of {len(of)}, {p['size'] >> 20} MB, {len(mine)} passages")
                 get_part(web, assets, p, tmp)
                 rows, code, end = open_part(tmp, p)
                 cut = [(int(end[i] - p["count"][i]), int(end[i])) for i in mine]
@@ -113,8 +113,11 @@ def take(model, text_of: dict[str, str], where: Path) -> None:
                     continue
                 for at in range(0, len(mine), AT_ONCE):
                     some = cut[at:at + AT_ONCE]
+                    progress.say(f"  part {n} of {len(of)}: putting in passage {at + 1} of {len(mine)}")
                     model.add([p["keys"][i] for i in mine[at:at + AT_ONCE]], [rows[a:b] for a, b in some], [code[a:b] for a, b in some], has["groups"])
     except Exception as e:      # noqa: BLE001
+        if release.STRICT:
+            raise
         print(f"multi-vector: release not read to its end, the rest is embedded here: {type(e).__name__}: {e}", flush=True)
     finally:
         tmp.unlink(missing_ok=True)

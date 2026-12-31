@@ -5,7 +5,9 @@
 #
 # Writes the settings to ~/.gnops-kb, starts the gnops-kb-mcp container (restarts with
 # Docker), and registers it with Claude Code. Re-run it to upgrade: settings and the
-# token are kept. For a shared server use the RPM instead (README, "Install").
+# token are kept. It loads and builds everything first (about 5 GB the first time) and starts the
+# server only when that is complete; until then an older one keeps answering. If it stops on the
+# way, re-run it: what came is kept. For a shared server use the RPM instead (README, "Install").
 #
 # Needs: Docker running; a GitHub account with access to gemini-rtsw; two tokens:
 #   - GHCR (classic token, read:packages), for `docker login ghcr.io`, to pull the image
@@ -29,6 +31,11 @@ PLATFORM=(--platform linux/amd64)
 
 say() { printf '==> %s\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+forget_token() {      # the other settings stay; the next run asks again
+    (umask 077; grep -v '^GITHUB_TOKEN=' "$ENV_FILE" > "$ENV_FILE.new" || true)
+    mv "$ENV_FILE.new" "$ENV_FILE"
+}
+field() { curl -s --max-time 10 "http://localhost:$PORT/health" 2>/dev/null | sed -n "s/.*\"$1\": *\"\([^\"]*\)\".*/\1/p"; }
 
 # 1. Docker
 command -v docker >/dev/null || die "Docker is not installed (Mac: Docker Desktop, or Colima)."
@@ -101,13 +108,25 @@ EOF
 )
 say "Settings in $ENV_FILE"
 
-# The small core searches an index that a new version builds first, minutes with other sources in data/sources.
-# Build it while the old container still answers.
-if [ "$mode" = small ] && [ -d "$DIR/data/notes" ]; then
-    say "Building the search index (the first time this can take a while)"
+# The search needs its data and an index of them. All of it is made here, before the server starts (an old one goes on
+# answering): a server that has only half of it says "not found" about things that are there.
+if [ "$mode" = small ]; then
+    say "Loading and building everything the search needs. The first time this takes from 20 minutes to hours"
+    code=0
     docker run --rm ${PLATFORM[@]+"${PLATFORM[@]}"} --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
-        --env-file "$ENV_FILE" -v "$DIR/data:/data" "$IMAGE" python server.py --index ||
-        say "Not built ahead; the server builds it after the start and says in its answers what is missing"
+        --env-file "$ENV_FILE" -v "$DIR/data:/data" "$IMAGE" python server.py --index || code=$?
+    old="No server was started."
+    [ -z "$(docker ps -q --filter "name=^$NAME\$")" ] || old="The old server is still running, unchanged."
+    case $code in
+        0) ;;
+        3) forget_token
+           die "GitHub refused the token (above): wrong, expired, or not approved yet. $old
+       Re-run this installer to enter a new one; everything else is kept." ;;
+        137) die "The build was stopped, most likely for lack of memory: it needs about 6 GB. $old
+       Give Docker more memory (Docker Desktop: Settings, Resources), then re-run: it goes on from here." ;;
+        *) die "Not everything could be loaded (above). $old
+       Re-run this installer: it goes on from here, what came is kept." ;;
+    esac
 fi
 
 # 4. Container (replaced only now that the new image is here)
@@ -127,11 +146,24 @@ done
 if [ -z "$ok" ]; then
     docker logs --tail 20 "$NAME" >&2 || true
     docker rm -f "$NAME" >/dev/null 2>&1 || true
-    rm -f "$ENV_FILE"
+    [ "$mode" = small ] && die "The server did not come up (log above). Container removed; settings and data are kept. Re-run to try again."
+    forget_token
     die "The server did not come up (log above; a wrong, expired or unapproved token shows as
-   a git clone error). Container and settings removed; re-run to enter the token again."
+   a git clone error). Container removed; re-run to enter the token again."
 fi
-say "Server up: $(curl -s "http://localhost:$PORT/health" | cut -c1-80)..."
+if [ "$mode" = small ]; then
+    say "Server up. It reads the index into memory, some minutes at most"
+    ready=""
+    for i in $(seq 1 180); do
+        if [ "$(field search)" = ready ]; then ready=1; break; fi
+        [ $((i % 6)) -ne 0 ] || say "  still reading ($((i / 6)) min) $(field loading)"
+        sleep 10
+    done
+    [ -n "$ready" ] || die "The server runs but is not complete after 30 minutes. See: docker logs $NAME"
+    say "Ready: search by meaning: $(field meaning); categories: $(field categories)"
+else
+    say "Server up: $(curl -s "http://localhost:$PORT/health" | cut -c1-80)..."
+fi
 
 # 5. Claude Code
 if command -v claude >/dev/null; then
@@ -148,7 +180,8 @@ fi
 cat <<EOF
 
 Done. Start a new Claude Code session to use gnops-kb.
-  Ready?     curl -s localhost:$PORT/health   shows "search":"ready" when everything is loaded; until then answers say what is missing
+  State:     curl -s localhost:$PORT/health   "search":"ready" = complete. After a restart it reads its index again first, a minute or
+             so; answers in that time say that they are partial
   Logs:      docker logs $NAME
   Upgrade:   re-run the install line
   Remove:    docker rm -f $NAME; rm -rf $DIR; claude mcp remove gnops-kb -s user

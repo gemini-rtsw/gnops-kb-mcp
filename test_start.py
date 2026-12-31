@@ -55,6 +55,32 @@ server.reindex_words()
 assert not server._gap and server._passages.find("zebra pump trips").get("faults"), "a partial search never replaces a whole one"
 server.REFRESH_SECONDS = 3600
 
+# the installer's load: 0 only when everything is there; a dropped connection is an error, not "go on without"
+import release  # noqa: E402
+notes.init = lambda: None
+vec, passages.Passages.add_vectors = [None], lambda self: setattr(self, "vec", vec[0])
+assert server.index_only() == 1, "no vectors: not complete"
+vec[0] = [1]
+assert server.index_only() == 0 and release.STRICT
+release.url = lambda: "http://localhost:1/none"
+assert server.index_only() == 1, "the release can't be read"
+release.STRICT = False
+assert release.fetch() is False, "a running server goes on with what it has"
+for text, code in (("git clone failed: fatal: Authentication failed for x", 3), ("git clone failed: remote: Repository not found.", 3),
+                   ("git clone failed: Could not resolve host: github.com", 1), ("git clone failed: Remote branch x not found in upstream origin", 1)):
+    def init(text=text):
+        raise RuntimeError(text)
+    notes.init = init
+    assert server.index_only() == code, text
+release.STRICT = False
+
+# /health names what is in use now, not what is meant to be
+assert server._meaning() == "none, words only"
+server._passages.vec = [1]
+assert server._meaning() == "one vector"
+server._passages.many = {}
+assert server._meaning() == "multi-vector"
+
 # "there is none": the rule is in the instructions, early enough not to be cut, and where a search ends
 assert server.tasks.ABSENT in server.build_instructions()[:4000]
 assert server.tasks.ABSENT in server.tasks.again(server.tasks.FOLLOW, []) and server.tasks.ABSENT not in server.tasks.again(0, [])

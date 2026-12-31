@@ -52,6 +52,7 @@ import notes
 import pad
 import pad_tools
 import passages
+import progress
 import records
 import release
 import start_task as tasks
@@ -166,6 +167,7 @@ def reindex() -> None:
             _gap, _by_words = _missing(whole), now.partition(" ")[0]
             _passages, _index = new, index
             _ready.set()
+            progress.say("reading the index from disk, and what is missing from GitHub")
             return reindex()                  # now with the release: ready-made vectors, other sources
         new.add_vectors()
         with _swap:
@@ -187,12 +189,36 @@ def reindex_words() -> None:
             _passages, _index, _by_words, _gap = new, index, head, _missing(whole)
 
 
-def index_only() -> None:
-    """Build the search of this version into KB_DATA and stop. Run it while the old version still serves: the new one then starts complete."""
-    release.fetch()
-    ps = passages.Passages(lookup.Index().docs)
-    ps.add_vectors()
-    print(f"search index ready: {len(ps.items)} passages, {len(records.names())} other sources", flush=True)
+def index_only() -> int:
+    """Load and build all this version needs into KB_DATA, and stop. The installer starts the server only after it: 0 when all is
+    there, 3 when GitHub refused the token, else 1. What came stays, so the next try goes on from there."""
+    release.STRICT = True
+    try:
+        progress.say("Step 1 of 4: the notes")
+        notes.init()
+        progress.say("Step 2 of 4: the other sources and their vectors")
+        release.fetch()
+        progress.say("Step 3 of 4: the index by words")
+        ps = passages.Passages(lookup.Index().docs)
+        progress.say("Step 4 of 4: the search by meaning")
+        ps.add_vectors()
+        lacks = [what for what, bad in (("the vectors", ps.vec is None),
+                                        ("the multi-vector search", passages.ONE and passages.MULTI and ps.many is None),
+                                        ("the categories", passages.ONE and passages.BUCKETS_BY == "fits" and not ps.categories)) if bad and ps.items]
+        if lacks:
+            raise RuntimeError(f"{' and '.join(lacks)} could not be built, see above")
+    except Exception as e:      # noqa: BLE001
+        print(f"NOT COMPLETE: {type(e).__name__}: {e}", flush=True)
+        code = getattr(getattr(e, "response", None), "status_code", 0)
+        return 3 if code in (401, 403) or re.search(r"Authentication failed|error: 40[13]|[Rr]epository\b.{0,200}not (found|granted)", str(e)) else 1
+    print(f"Complete: {len(ps.items)} passages, {len(records.names())} other sources", flush=True)
+    return 0
+
+
+def _meaning() -> str:
+    """What the search by meaning runs on at this moment."""
+    ps = _passages
+    return "multi-vector" if ps and ps.many is not None else "one vector" if ps and ps.vec is not None else "none, words only"
 
 
 def _wait_ready() -> None:
@@ -704,7 +730,7 @@ async def usage(request: Request) -> Response:
 async def health(request: Request) -> Response:
     return JSONResponse({"ok": True, "search": "loading" if _gap or SMALL and not _ready.is_set() else "ready",
                          "vectors": "refused" if (m := passages.embed._model) and m.refused else "ok",
-                         "meaning": "multi-vector" if _passages and _passages.many is not None else "one vector",
+                         "meaning": _meaning(), **({"loading": progress.now} if _gap else {}),
                          "categories": _passages.categories.about() if _passages and _passages.categories else "off", "briefings": [b["system"] for b in notes.briefings()]})
 
 
@@ -752,10 +778,9 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=int(os.environ.get("MCP_PORT", "8002")))
     args = parser.parse_args()
 
-    notes.init()
     if args.index:
-        index_only()
-        raise SystemExit
+        raise SystemExit(index_only())
+    notes.init()
     notes.refresh()
     set_mode()
     reload()

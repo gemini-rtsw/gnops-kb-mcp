@@ -211,6 +211,25 @@ short = Fake("short")
 short.passages(few, source[:len(few)])
 assert short.made > 24 and len(short.keys) == len(few), "embeds what it could not load"
 right(short, few)
+# the installer's load stops there instead, keeps what came, and the next try loads only the rest
+last = left["parts"][-1]["name"] if left["parts"][-1]["name"] in names(".part") else sorted(names(".part"))[-1]
+fail["get"], release.STRICT = last, True
+strict = Fake("strict")
+try:
+    strict.passages(few, source[:len(few)])
+    raise AssertionError("must stop")
+except ValueError as e:
+    assert last in str(e) and strict.made <= shelf.SAMPLE * len(names(".part"))
+had = len(Fake("strict").keys)
+assert 0 < had < len(few), had
+fail.clear()
+seen.clear()
+again = Fake("strict")
+again.passages(few, source[:len(few)])
+right(again, few)
+loaded = [files[int(p.rpartition("/")[2])]["name"] for m, p in seen if "/asset/" in p]
+assert last in loaded and len(loaded) < 1 + len(names(".part")), loaded
+release.STRICT = False
 fail.clear()
 Fake.weights = "another model"
 wrong = Fake("wrong")

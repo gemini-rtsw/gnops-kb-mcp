@@ -109,7 +109,10 @@ def init() -> None:
             return
         REPO.mkdir(parents=True, exist_ok=True)
         if REMOTE:
-            _git("clone", "--branch", BRANCH, REMOTE, ".")
+            tmp = REPO.with_name(REPO.name + ".tmp")          # moved into place when whole: a clone cut short is made again
+            shutil.rmtree(tmp, ignore_errors=True)
+            _git("clone", "--branch", BRANCH, REMOTE, str(tmp))
+            tmp.replace(REPO)
         else:
             _git("init", "-q", "-b", BRANCH)
             shutil.copytree(SEED, REPO, dirs_exist_ok=True)
