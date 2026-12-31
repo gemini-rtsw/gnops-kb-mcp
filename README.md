@@ -43,7 +43,7 @@ Overrides: the comments at the top of install.sh.
 | prompt `distill` | `/mcp__gnops-kb__distill` distills the current session and submits it |
 | prompt `distill_all` | `/mcp__gnops-kb__distill_all` distills your past local sessions |
 
-### The small core (`CORE_MODE=small`: what `install.sh` sets up; off by default with the RPM)
+### The small core (`CORE_MODE=small`: what every new install gets)
 
 With `full` every session reads the whole core first, about 45k tokens. With
 `CORE_MODE=small` it reads a short one, `CORE.md` in the notes repo plus one
@@ -56,8 +56,8 @@ line per system, and asks for the rest:
 | `save_correction(passage, wrong, right, why, their_yes)` | when the person says something in the KB is wrong, the session asks "Can I save the correction?", and only their yes gets here. Proposes the current fact for review, with the old text kept under it, marked. `KB_ASK=off` turns the ask and the tool off |
 
 - **Turn on:** set `CORE_MODE=small` and restart. **Turn off:** `full`, restart.
-  On a shared server the setting is in `/etc/sysconfig/gnops-kb-mcp`; with the
-  installer, `CORE_MODE=small` in front of `bash` (kept across re-runs).
+  On a shared server the setting is in `/etc/sysconfig/gnops-kb-mcp`, then run the
+  setup; with the installer, `CORE_MODE=small` in front of `bash` (kept across re-runs).
 - Without a `CORE.md` in the notes the server says so in its log and stays on full.
 - `CORE.md`'s header says what to read first for which job (`routing()` in `src/start_task.py`).
 - **How it searches:** rare words and vectors each rank all passages; the two orders
@@ -168,7 +168,7 @@ line per system, and asks for the rest:
   | `KB_CONFIDENCE` | `off` | passages reported wrong rank lower |
   | `KB_ASK` | `on` | sessions ask "Can I save the correction?"; `off` also removes `save_correction` |
 
-  `install.sh` gives a new install the small core and the search by category; one that is already there keeps its settings.
+  A new install, personal or on a shared server, gets the small core and the search by category; one that is already there keeps its settings.
 - **Ready-made data** (`src/release.py`): the notes repo has a release, `kb-data`, with
   the vectors and the other sources. The server gets it at the first start and looks
   for newer files at every refresh, with the token that clones the notes. The notes
@@ -212,13 +212,17 @@ calls: core parts read, searches, notes opened, refused calls; every call is als
 
 ```
 sudo dnf install gnops-kb-mcp
-sudo vi /etc/sysconfig/gnops-kb-mcp      # NOTES_REMOTE, GITHUB_TOKEN, port
-sudo gnops-kb-mcp-setup                  # loads everything, then starts the service
+sudo gnops-kb-mcp-setup        # asks for the GitHub token, loads everything, then starts the service
 ```
 
-- **The package itself loads nothing:** a `dnf` transaction should not wait for 5 GB. `gnops-kb-mcp-setup` does, and shows how
-  far it is. It starts the service only when all is loaded, and enables it for reboots. With the search by category the
-  first load takes from 20 minutes to hours; run it in `tmux` or `screen`. With `CORE_MODE=full` there is nothing to load.
+- **Once per host, before that:** Docker installed and running, the team's dnf repo, and the user `software` logged in to GHCR
+  (`sudo runuser -u software -- docker login ghcr.io`, classic token with `read:packages`). For other machines to reach it, open port 8002.
+- **The same as on a Mac:** the setup command runs the package's copy of `install.sh`: same question, load, progress, messages
+  and search. It differs in where the files are, in systemd starting the server instead of Docker, and in leaving Claude Code to each person.
+- **The package itself loads nothing:** a `dnf` transaction should not wait for 5 GB. The first load takes from 20 minutes to
+  hours; run the setup in `tmux` or `screen`.
+- **Settings** are in `/etc/sysconfig/gnops-kb-mcp`, the token too. To change the port or host names, edit it before the setup.
+- **The scratch pad** is shared by everybody who uses the server. `KB_PAD=off` turns it off.
 - **Upgrade:** `sudo dnf upgrade gnops-kb-mcp`, then `sudo gnops-kb-mcp-setup`. The old version keeps answering until the new
   one is loaded. Needs memory for both, about 6 GB more than the server uses.
 - **After a change of the settings:** `sudo gnops-kb-mcp-setup` too, not only a restart.
