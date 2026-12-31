@@ -133,7 +133,7 @@ def _missing(with_sources: bool) -> str:
     if with_sources and records.files():
         return ("**The server has just started: this search went by words only, the search by meaning is still loading.** "
                 "If you don't find it, ask again in a minute.\n\n")
-    names = ", ".join(p.name.split(".")[0] for p in records.files()) or "the other sources, if there are any"
+    names = ", ".join(records.names()) or "the other sources, if there are any"
     return (f"**NOT EVERYTHING WAS SEARCHED. The server has just started, and these are still loading: {names}.** Only the team's notes "
             "were searched. Tell the person so, don't conclude that something never happened or isn't known, and ask again in a few minutes.\n\n")
 
@@ -170,7 +170,7 @@ def index_only() -> None:
     release.fetch()
     ps = passages.Passages(lookup.Index().docs)
     ps.add_vectors()
-    print(f"search index ready: {len(ps.items)} passages, {len(records.files())} other sources", flush=True)
+    print(f"search index ready: {len(ps.items)} passages, {len(records.names())} other sources", flush=True)
 
 
 def _wait_ready() -> None:
@@ -343,7 +343,7 @@ SIZES = Field(description="REQUIRED in every call: how to split the room of the 
 
 
 def _known() -> list[str]:
-    return sorted({passages.NOTES, *(p.name.split(".")[0] for p in records.files())})
+    return sorted({passages.NOTES, *records.names()})
 
 
 def only_sizes(text: str) -> bool:
@@ -646,7 +646,8 @@ async def usage(request: Request) -> Response:
 async def health(request: Request) -> Response:
     return JSONResponse({"ok": True, "search": "loading" if _gap or SMALL and not _ready.is_set() else "ready",
                          "vectors": "refused" if (m := passages.embed._model) and m.refused else "ok",
-                         "meaning": "multi-vector" if _passages and _passages.many is not None else "one vector", "briefings": [b["system"] for b in notes.briefings()]})
+                         "meaning": "multi-vector" if _passages and _passages.many is not None else "one vector",
+                         "categories": _passages.categories.about() if _passages and _passages.categories else "off", "briefings": [b["system"] for b in notes.briefings()]})
 
 
 def refresher() -> None:

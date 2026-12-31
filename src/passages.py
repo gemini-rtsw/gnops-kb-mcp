@@ -46,6 +46,7 @@ from array import array
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import categories
 import confidence
 import embed
 import lookup
@@ -68,7 +69,9 @@ ROOM = int(notes.number("KB_ROOM", 22000))       # characters of passages in one
 # buckets x minimum is the breadth of an answer; what is left of the return size goes to the best hits wherever they are.
 ONE = os.environ.get("KB_ONE_RANKING", "off").strip().lower() == "on"
 SIZE = int(notes.number("KB_FIRST", 8000))       # the return size BUCKETS is meant for; a smaller answer has fewer
-BUCKETS_BY = os.environ.get("KB_BUCKETS_BY", "source").strip().lower()     # type (records.types), source, tags (systems and sources) or off
+BUCKETS_BY = os.environ.get("KB_BUCKETS_BY", "source").strip().lower()     # category (categories.py), type (records.types), source,
+#                                                                            tags (systems and sources) or off
+BUCKETS_BY = "fits" if BUCKETS_BY == "category" else BUCKETS_BY      # "fits": the categories a passage fits, the best first
 BUCKETS = int(notes.number("KB_BUCKETS", 7))
 SYSTEM_BUCKETS = int(notes.number("KB_SYSTEM_BUCKETS", 0))      # beside them: one more for each of the best systems not shown yet
 BUCKET_MIN = int(notes.number("KB_BUCKET_MIN", 700))
@@ -95,7 +98,7 @@ BUCKET_BOOST = notes.number("KB_BUCKET_BOOST", 0)              # what the sessio
 BUCKET_POOL = notes.number("KB_BUCKET_POOL", 0)                # this share of an answer goes to the buckets by how well each matches, at least one passage each
 REPEATS = os.environ.get("KB_REPEATS", "on").strip().lower()  # a text copied from page to page: on = every copy may show; once = one copy, if the words are
 #                                                 the same; dates = also when only dates and numbers differ; 0.5 to 1 = also when this share of the words is the same
-FITS = [float(x) for x in os.environ.get("KB_BUCKET_FITS", "1").replace(",", " ").split()]         # KB_BUCKETS_BY=fits: what a passage counts in its main
+FITS = [float(x) for x in os.environ.get("KB_BUCKET_FITS", "1").replace(",", " ").split()]         # KB_BUCKETS_BY=category: what a passage counts in its main
 #                                                 bucket, in its second, its third; as many buckets for a passage as there are numbers
 GRADES = [float(x) for x in os.environ.get("KB_BUCKET_GRADES", "1,1,1").replace(",", " ").split()]       # and by how well it fits: 3 (what it is about),
 #                                                 2 (a good part of it), 1 (touches it)
@@ -310,6 +313,8 @@ class Passages:
         self.vec = None                     # words answer at once; add_vectors() follows
         self.many = None                    # the same for multi.py
         self.source = np.array([p["source"] for p in self.items])
+        self.categories = categories.load() if ONE and BUCKETS_BY == "fits" else None
+        self.unread = self.categories.put(self.items) if self.categories else []
         types = records.types()             # not kept in the index: a corrected type counts at the next load
         for p in self.items:
             p["type"] = p["type"] or types.get(p["path"]) or types.get(p["source"]) or p["source"]
@@ -367,8 +372,13 @@ class Passages:
         if model := embed.load():
             model.refill()
             self.vec = model.passages(self.texts()) if self.items else None
+            if self.categories:
+                self.categories.near(self.items, self.unread, self.vec)
         if ONE and MULTI and self.items and (model := multi.load()):
-            self.many = model.passages(self.texts(), self.source)
+            try:
+                self.many = model.passages(self.texts(), self.source)
+            except OSError as e:                # the files can't be written (another process holds them, a full disk): one vector per passage
+                print(f"multi-vector left out until the next index: {type(e).__name__}: {e}", flush=True)
 
     def _bm25(self, tokens: list[str]):
         n, out = len(self.items), np.zeros(len(self.items), "float32")

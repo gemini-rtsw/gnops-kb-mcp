@@ -74,7 +74,14 @@ line per system, and asks for the rest:
   together with the notes but listed apart, with source and date. All of them share one
   fixed room, so more data never makes an answer longer. `"cut": true` marks a record that is
   one ready-made piece of a document (cut by a model, say); others are cut at headings and
-  paragraphs. `about.json` beside the files tells sessions what each source holds.
+  paragraphs. A file put by hand and called `<name>.local.jsonl` is added to the release's `<name>`: for documents
+  that must not leave the machine. `about.json` beside the files tells sessions what each source holds.
+- **Categories** (`src/categories.py`, `KB_BUCKETS_BY=category`): buckets by what a passage is about instead of where
+  it came from. A site's team keeps its own list, a text file: each category with its name, what belongs in it and what does not,
+  and which sources are all of one category. A second file holds what a model read, passage by passage; it is made beside
+  the server, which itself uses no model for it. Both come with the notes repo's release. A passage nobody has read
+  yet, such as a new note, takes the main category of the nine read passages closest to it in meaning; a tag
+  `<!-- tags: type=<category> -->` in a note decides by itself. `/health` says how many passages got theirs which way.
 - **History:** text that is no longer true stays, marked `<!-- status: older; now=...; why=... -->`
   (or `uncertain`); a ticket or document is marked from the note that corrects it,
   `<!-- corrects: KEY; text=...; why=... -->`. Search shows the current text first and labels the
@@ -100,7 +107,8 @@ line per system, and asks for the rest:
   (`deploy/gnops-kb-mcp.sysconfig`). It replaces room by match.
 - **Multi-vector** (`src/multi.py`, on with one ranking, `KB_MULTI=off`): one vector per word piece instead of one per
   passage, by a second open model in the image (answerai-colbert-small-v1, 34 MB, Apache-2.0). Kept in
-  `$KB_DATA/multi`: 4 GB for 275,000 passages, made once (one to two hours), then only what is new. Outside the image the two
+  `$KB_DATA/multi`: 4 GB for 275,000 passages, loaded from the release in a few minutes or, without it, made here in one
+  to two hours; then only what is new. Outside the image the two
   files go in `COLBERT_DIR`. `/health` says which search by meaning runs. Put `$KB_DATA/multi` on an SSD, or name another
   folder in `MULTI_CACHE`: from cold hard disks a search took 17 s, from an SSD under 2 s, and 0.6 s once in memory.
   With it the server takes about 5 GB of memory for 311,000 passages.
@@ -132,7 +140,8 @@ line per system, and asks for the rest:
   | `KB_MORE` | 5500 | characters of passages in each follow-up |
   | `KB_MATCH` | `on` (8) | room by match and its strength; `off`: the session's sizes stand as given |
   | `KB_ONE_RANKING` | `off` | one ranking with a minimum per bucket |
-  | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is (`source`, `type` from `types.json`, `tags`, `off`), how many, characters guaranteed to each |
+  | `KB_BUCKETS_BY`, `KB_BUCKETS`, `KB_BUCKET_MIN` | `source`, 7, 700 | what a bucket is (`source`, `category`, `type` from `types.json`, `tags`, `off`), how many, characters guaranteed to each |
+  | `KB_CATEGORIES` | `gn` | with `category`: which list, `categories-<name>.toml` and `tags-<name>.tsv.gz` |
   | `KB_CHUNKS`, `KB_MORE_CHUNKS`, `KB_BUCKET_CHUNKS` | 0, 8, 1 | count passages instead of characters: in a first search (0: by characters), in a follow-up, for each bucket; every passage whole |
   | `KB_BUCKET_SHAPE` | empty | graded buckets: `4,3,2` gives the best-matching bucket 4 times its number, the next 3, then 2, the others one |
   | `KB_REPEATS` | on | `once`, `dates` or a share of the words: a text copied from page to page is shown once |
@@ -158,7 +167,15 @@ line per system, and asks for the rest:
   stamp in it, its shape and a sample of its texts, embedded again, must fit this model
   (`src/embed.py`). A server refuses a file that fails, says so in its log and in `/health`
   (`"vectors": "refused"`) and embeds the texts itself; the pipeline stops and leaves the
-  release as it was. A few wrong vectors in a good file can slip through. A source can also be put by hand
+  release as it was. A few wrong vectors in a good file can slip through.
+  The multi-vector files (`src/shelf.py`, made by `src/build_multi.py`) lie in the same release, 4 GB in parts of up to
+  1 GB and a list that names the parts belonging together. Only a server that uses multi-vector loads them, and only the
+  parts with passages it lacks; size, checksum and a few passages embedded again are checked first. A merge replaces
+  only a small part. Parts of a state no longer listed are deleted one publishing later. For a new model, or a release
+  without them, make the first ones on a workstation, from the files of a server that has all passages:
+  `MULTI_CACHE=<its multi folder> KB_DATA=<dir with notes/ and release/> python src/build_multi.py --first --publish`.
+  The publishing runs one at a time (`concurrency` in the notes repo's workflow); a run that finds another list than the
+  one it started from stops. A source can also be put by hand
   in `$KB_DATA/sources`; it then goes before the release's file of that name. Clean out
   secrets and personal details before a file goes in: every reader of the notes repo
   can read it.
@@ -221,7 +238,9 @@ python test_passages.py                                   # tags, exact lookup, 
 KB_DATA=<dir with notes/> python check_start_task.py      # no warning is ever dropped
 python test_release.py                                     # the release download, no network
 python test_vectors.py                                     # vectors of another model are refused
+python test_shelf.py                                       # the multi-vector files in the release, no network, no model
 python test_multi.py                                       # multi-vector and the one ranking, no model
+python test_categories.py                                  # the list, the tags, and text nobody has read
 python test_correction.py; python test_confidence.py      # what a correction does to a note; reports follow the words
 python test_start.py                                       # an answer given while sources still load says so
 python test_client.py http://localhost:8002/mcp            # --submit: also a real test proposal (test servers only)
