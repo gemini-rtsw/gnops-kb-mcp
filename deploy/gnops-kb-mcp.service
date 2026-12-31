@@ -3,14 +3,17 @@ Description=gnops-kb-mcp MCP server (team notes for Claude sessions)
 After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
+# Not there: nothing has been loaded yet. Run: sudo gnops-kb-mcp-setup
+AssertPathExists=/var/lib/gnops-kb-mcp-setup/image.env
 
 [Service]
 Restart=always
 RestartSec=5
 TimeoutStartSec=0
 
-# @IMAGE@ is replaced at build time with the exact image this RPM was built with.
-Environment=IMAGE=@IMAGE@
+# IMAGE=, the last version that was loaded completely. gnops-kb-mcp-setup writes it. So after an upgrade of the package
+# a restart or reboot starts the old version until the setup command has loaded the new one.
+EnvironmentFile=/var/lib/gnops-kb-mcp-setup/image.env
 
 # Pull as `software`, never root (root has no GHCR credentials on production
 # hosts), and only when the image is missing: the tag is pinned, so once it is
@@ -25,7 +28,7 @@ ExecStart=/usr/bin/docker run --rm --name gnops-kb-mcp \
   --network host \
   --read-only --tmpfs /tmp \
   --cap-drop ALL --security-opt no-new-privileges \
-  -v /var/lib/gnops-kb-mcp:/data:Z \
+  -v /var/lib/gnops-kb-mcp:/data:z \
   --env-file /etc/sysconfig/gnops-kb-mcp \
   ${IMAGE}
 

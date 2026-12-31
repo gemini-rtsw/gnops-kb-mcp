@@ -8,49 +8,78 @@
 
 Name:      gnops-kb-mcp
 Version:   0.2.0
-Release:   1.git%{git_hash}%{?dist}
+Release:   2.git%{git_hash}%{?dist}
 Summary:   MCP server serving the team's shared notes (briefings) to Claude sessions
 License:   Proprietary
 Source0:   %{name}-%{version}.tar.gz
 BuildArch: noarch
 BuildRequires: systemd-rpm-macros
 Requires:  systemd
+Requires:  curl
+Requires:  util-linux
 
 %description
 Runs the gnops-kb-mcp container as a systemd service. It serves an MCP endpoint
 (http://<host>:8002/mcp) that gives Claude sessions the team's briefings and
 notes from a git repo, and lets sessions propose note updates as pull
 requests for review. Notes live in /var/lib/gnops-kb-mcp.
+After an install or upgrade run gnops-kb-mcp-setup: it loads what the version
+needs, while an older one keeps answering, and then starts it.
 
 %prep
 %autosetup
 
 %build
-# Pin the unit to the exact image built alongside this RPM.
-sed -e 's|@IMAGE@|%{appimage}:%{version}-git%{git_hash}|' deploy/%{name}.service.in > %{name}.service
-if grep -q '@IMAGE@' %{name}.service; then echo "ERROR: placeholder not substituted" >&2; exit 1; fi
+# Pin the setup command to the exact image built alongside this RPM.
+sed -e 's|@IMAGE@|%{appimage}:%{version}-git%{git_hash}|' deploy/%{name}-setup.in > %{name}-setup
+if grep -q '@IMAGE@' %{name}-setup; then echo "ERROR: placeholder not substituted" >&2; exit 1; fi
 
 %install
-install -Dpm 0644 %{name}.service %{buildroot}%{_unitdir}/%{name}.service
+install -Dpm 0755 %{name}-setup %{buildroot}%{_sbindir}/%{name}-setup
+install -Dpm 0644 deploy/%{name}.service %{buildroot}%{_unitdir}/%{name}.service
 # 0600: holds the GitHub token for the notes repo.
 install -Dpm 0600 deploy/%{name}.sysconfig %{buildroot}%{_sysconfdir}/sysconfig/%{name}
 install -dm 0750 %{buildroot}%{_sharedstatedir}/%{name}
+install -dm 0755 %{buildroot}%{_sharedstatedir}/%{name}-setup
+touch %{buildroot}%{_sharedstatedir}/%{name}-setup/image.env
+
+%pre
+# From a package whose unit named the image itself: that version stays the one to start until the setup command ran.
+unit=%{_unitdir}/%{name}.service
+state=%{_sharedstatedir}/%{name}-setup
+if [ $1 -gt 1 ] && [ ! -e $state/image.env ] && grep -q '^Environment=IMAGE=' $unit 2>/dev/null &&
+   { systemctl is-active -q %{name} || systemctl is-enabled -q %{name}; } 2>/dev/null; then
+    mkdir -p $state && sed -n 's/^Environment=//p' $unit | grep '^IMAGE=' > $state/image.env
+fi
+exit 0
 
 %post
 %systemd_post %{name}.service
+if [ $1 -gt 1 ]; then
+    echo "gnops-kb-mcp: a running server stays on the version before. To load this one and switch to it: sudo gnops-kb-mcp-setup"
+else
+    echo "gnops-kb-mcp: edit /etc/sysconfig/gnops-kb-mcp, then load everything and start the service: sudo gnops-kb-mcp-setup"
+fi
 %preun
 %systemd_preun %{name}.service
 %postun
 %systemd_postun %{name}.service
 
 %files
-# Not a config file: the unit carries the image tag, so upgrades must overwrite it.
+%{_sbindir}/%{name}-setup
 %{_unitdir}/%{name}.service
 %config(noreplace) %{_sysconfdir}/sysconfig/%{name}
 # The container runs as nobody and keeps the notes checkout here.
 %dir %attr(0750,nobody,nobody) %{_sharedstatedir}/%{name}
+# Root's: names the image the service starts. Written by the setup command.
+%dir %{_sharedstatedir}/%{name}-setup
+%ghost %{_sharedstatedir}/%{name}-setup/image.env
 
 %changelog
+* Thu Dec 31 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-2
+- gnops-kb-mcp-setup loads everything a version needs and then starts it; until
+  then, and after a failure or a reboot, the version before stays in use.
+
 * Thu Dec 24 2026 Hawi Stecher <hawi.stecher@noirlab.edu> - 0.2.0-1
 - CORE_MODE=small: a short core, start_task and find (words, an embedding model
   and tags) instead of the whole core up front. Off by default; the full core is unchanged.
